@@ -8,6 +8,8 @@
 # SITE_ADDRESS decide si hay HTTPS. Sin definir (desarrollo y CI) vale :8080: solo un puerto, sin
 # nombre de dominio, así que Caddy no pide certificado. En producción vale api.risteyra.com: Caddy
 # escucha en 80 y 443, saca el certificado de Let's Encrypt, lo renueva solo y redirige HTTP a HTTPS.
+# AUTH_UPSTREAM y FINANCE_UPSTREAM solo se definen al correr sin Docker (tools/correr-local.ps1):
+# ahí los servicios no se llaman auth y finance sino localhost:8001 y localhost:8002.
 {$SITE_ADDRESS::8080} {
 	# Un cuerpo de más de 1 MB se rechaza con 413 antes de llegar a los servicios.
 	request_body {
@@ -18,7 +20,7 @@
 	handle_path /auth/* {
 		# /verify es solo para el propio gateway (forward_auth, abajo): desde fuera no existe.
 		respond /verify 404
-		reverse_proxy auth:8000
+		reverse_proxy {$AUTH_UPSTREAM:auth:8000}
 	}
 
 	# Finanzas: antes de cada petición, el gateway pregunta a autenticación si el token es válido
@@ -33,13 +35,13 @@
 			# producción el servicio responde 404.
 			@docs path /docs /openapi.json
 			handle @docs {
-				reverse_proxy finance:8000
+				reverse_proxy {$FINANCE_UPSTREAM:finance:8000}
 			}
-			forward_auth auth:8000 {
+			forward_auth {$AUTH_UPSTREAM:auth:8000} {
 				uri /verify
 				copy_headers X-User-Id
 			}
-			reverse_proxy finance:8000
+			reverse_proxy {$FINANCE_UPSTREAM:finance:8000}
 		}
 	}
 
