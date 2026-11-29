@@ -77,6 +77,34 @@ Solo el gateway publica un puerto. Los servicios se comunican por la red interna
 
 El archivo `.env` contiene secretos locales y nunca se sube al repositorio.
 
+### Correr sin Docker (Windows)
+
+Para una PC donde Docker Desktop no puede funcionar (por ejemplo, si Windows no logra activar la Plataforma de máquina virtual). Se usan las mismas direcciones, `.env` y Caddyfile; solo cambia quién corre cada pieza.
+
+1. Instala PostgreSQL 16 y Caddy (el instalador de PostgreSQL pide una clave para el usuario `postgres`; guárdala):
+
+   ```powershell
+   winget install --id PostgreSQL.PostgreSQL.16 -e --interactive
+   winget install --id CaddyServer.Caddy -e
+   ```
+
+2. Crea el `.env` (paso 2 de arriba) y el entorno de Python con `uv sync`.
+3. Una sola vez, crea el usuario y la base que dice `.env` (pide la clave de `postgres`):
+
+   ```powershell
+   .\tools\correr-local.ps1 -CrearBase
+   ```
+
+4. Levanta todo: aplica las migraciones, arranca auth en `127.0.0.1:8001`, finance en `127.0.0.1:8002` y el gateway en `:8000`. Se detiene con `Ctrl+C`.
+
+   ```powershell
+   .\tools\correr-local.ps1
+   ```
+
+Si Windows tiene encendido el Control inteligente de aplicaciones, bloquea los lanzadores sin firma de `.venv\Scripts` y piezas compiladas de SQLAlchemy. Por eso el script llama todo con `python -m` y, si SQLAlchemy no carga, la reinstala en Python puro (misma versión, solo en ese `.venv`).
+
+Este modo no prueba las imágenes ni el compose: eso lo revisa el CI en cada PR.
+
 ## Producción
 
 La API corre en una VM e2-micro de Google Cloud (Debian) y responde en `https://api.risteyra.com`. El dominio está en Cloudflare, con un registro `A` en modo *DNS only* hacia la IP estática de la VM.
