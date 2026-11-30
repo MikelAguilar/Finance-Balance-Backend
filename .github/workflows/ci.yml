@@ -12,9 +12,11 @@ on:
 permissions:
   contents: read
 
+# En las ramas, un push nuevo cancela la revisión anterior. En main no: cancelarla podría cortar un
+# despliegue a medias. Ahí la ejecución nueva espera a que termine la anterior.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   calidad:
@@ -188,6 +190,8 @@ jobs:
       # Por el gateway: /health es del gateway y /auth/health llega al servicio de autenticación.
       - run: curl --fail --retry 15 --retry-delay 2 --retry-all-errors http://localhost:8000/health
       - run: curl --fail http://localhost:8000/auth/health
+      # La raíz solo dice «En línea» (es lo que se ve al abrir el dominio en el navegador).
+      - run: curl --fail http://localhost:8000/ | grep -qx "En línea"
       # Swagger (activo en desarrollo) debe funcionar detrás del gateway, con el prefijo /auth.
       - run: curl --fail http://localhost:8000/auth/openapi.json
       # Flujo de cuenta de punta a punta: gateway → servicio → PostgreSQL.
@@ -289,3 +293,87 @@ jobs:
         run: docker compose logs
       - if: always()
         run: docker compose down -v
+
+  # Solo al fusionar en main (o al lanzarlo a mano sobre main) y con todo lo anterior en verde:
+  # nunca en los PR ni en la revisión de los lunes.
+  publicar:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: [calidad, seguridad, integracion, mutacion, docker]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE_REPOSITORY: ghcr.io/mikelaguilar/finance-balance-backend
+    steps:
+      - uses: actions/checkout@v7
+      - name: Construir y subir las imágenes a GHCR (etiqueta = commit)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+          for servicio in auth finance; do
+            imagen="$IMAGE_REPOSITORY/$servicio:${{ github.sha }}"
+            docker build -f "services/$servicio/Dockerfile" \
+              --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
+              --label "org.opencontainers.image.revision=${{ github.sha }}" \
+              -t "$imagen" .
+            docker push "$imagen"
+          done
+          docker logout ghcr.io
+
+  # Entra a la VM por SSH como deploy, copia los archivos de compose y el Caddyfile y ejecuta
+  # deploy/desplegar.sh. Para volver a una versión anterior: volver a ejecutar este job en la
+  # ejecución de ese commit (Actions → la ejecución → Re-run jobs).
+  desplegar:
+    needs: [publicar]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: produccion
+      url: https://api.risteyra.com
+    # Nunca dos despliegues a la vez, y uno nuevo no cancela al que ya está en marcha.
+    concurrency:
+      group: despliegue
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    env:
+      VM: deploy@136.80.104.229
+      APP_DIR: /srv/finance-balance
+    steps:
+      - uses: actions/checkout@v7
+      # VM_SSH_KEY: la llave privada finance_deploy. VM_KNOWN_HOSTS: la huella pública de la VM, para
+      # que SSH se niegue a entrar si responde otra máquina.
+      - name: Llave SSH
+        env:
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          VM_KNOWN_HOSTS: ${{ vars.VM_KNOWN_HOSTS }}
+        run: |
+          test -n "$VM_SSH_KEY" || { echo "Falta el secreto VM_SSH_KEY en el environment produccion."; exit 1; }
+          test -n "$VM_KNOWN_HOSTS" || { echo "Falta la variable VM_KNOWN_HOSTS en el environment produccion."; exit 1; }
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Copiar compose, Caddyfile y script a la VM
+        run: |
+          scp -o StrictHostKeyChecking=yes docker-compose.yml docker-compose.prod.yml deploy/desplegar.sh "$VM:$APP_DIR/"
+          scp -o StrictHostKeyChecking=yes gateway/Caddyfile "$VM:$APP_DIR/gateway/"
+      - name: Desplegar
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GITHUB_TOKEN" | ssh -o StrictHostKeyChecking=yes "$VM" \
+            "bash $APP_DIR/desplegar.sh ${{ github.sha }} ${{ github.actor }}"
+      # Desde internet, por HTTPS y con certificado válido (curl lo exige). La primera vez Caddy
+      # tarda en sacar el certificado: por eso los reintentos.
+      - name: Comprobar que está en línea
+        run: |
+          curl --fail --silent --show-error --retry 20 --retry-delay 6 --retry-all-errors https://api.risteyra.com/health
+          curl --fail --silent --show-error https://api.risteyra.com/ | grep -qx "En línea"
+          curl --fail --silent --show-error https://api.risteyra.com/auth/health | jq -e '.status == "ok"'
+      - if: always()
+        run: rm -f ~/.ssh/id_ed25519
