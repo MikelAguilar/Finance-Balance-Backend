@@ -3,6 +3,7 @@ from contextlib import AbstractAsyncContextManager
 
 from fastapi import FastAPI
 
+from service_common.envelope import add_envelope_handlers
 from service_common.health import router as health_router
 from service_common.security_headers import add_security_headers
 
@@ -21,5 +22,6 @@ def create_service_app(
         openapi_url=None if production else "/openapi.json",
     )
     add_security_headers(app, production=production)
+    add_envelope_handlers(app)
     app.include_router(health_router)
     return app
