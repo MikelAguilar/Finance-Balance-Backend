@@ -40,6 +40,16 @@ trap - EXIT
 
 # Las migraciones se aplican solas: cada servicio corre alembic upgrade head antes de arrancar.
 "${compose[@]}" up -d --wait --wait-timeout 300 --remove-orphans
+
+# Caddy lee el Caddyfile solo al arrancar (y con admin off no se recarga en caliente). Compose no
+# reinicia el gateway si su imagen no cambió, así que se reinicia aquí cuando cambia el Caddyfile.
+# La huella guardada dice cuál está cargado; la primera vez no existe y se reinicia también.
+huella_nueva=$(sha256sum gateway/Caddyfile | cut -d' ' -f1)
+if [[ $huella_nueva != "$(cat gateway/.cargado 2>/dev/null || true)" ]]; then
+    echo "El Caddyfile cambió: se reinicia el gateway."
+    "${compose[@]}" restart gateway
+    echo "$huella_nueva" > gateway/.cargado
+fi
 "${compose[@]}" ps
 
 # Imágenes que ningún contenedor usa (versiones anteriores): el disco es de 30 GB.

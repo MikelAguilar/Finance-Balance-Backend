@@ -384,5 +384,8 @@ jobs:
           curl --fail --silent --show-error --retry 20 --retry-delay 6 --retry-all-errors https://api.risteyra.com/health
           curl --fail --silent --show-error https://api.risteyra.com/ | grep -qx "En línea"
           curl --fail --silent --show-error https://api.risteyra.com/auth/health | jq -e '.data.status == "ok"'
+          # El gateway responde con el Caddyfile recién desplegado (no uno viejo que siga cargado).
+          curl --fail --silent --show-error https://api.risteyra.com/health | jq -e '.success and .data.status == "ok"'
+          curl --silent --show-error https://api.risteyra.com/no-existe | jq -e '.code == 404 and .errors[0].code == "not_found"'
       - if: always()
         run: rm -f ~/.ssh/id_ed25519
