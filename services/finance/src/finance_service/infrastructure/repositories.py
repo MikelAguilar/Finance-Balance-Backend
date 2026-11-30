@@ -179,6 +179,30 @@ class SqlSyncStore:
         rows = self._db.scalars(self._changed(CardRow, user_id, after).where(CardRow.id.in_(ids)))
         return [card_from(row) for row in rows]
 
+    # --- Lectura de lo vivo (GET /cards y GET /movements) ----------------------------------------
+
+    def live_cards(self, user_id: UUID) -> list[Stored[Card]]:
+        query = (
+            select(CardRow)
+            .where(CardRow.user_id == user_id, CardRow.deleted_at.is_(None))
+            .order_by(CardRow.name, CardRow.id)
+        )
+        return [card_from(row) for row in self._db.scalars(query)]
+
+    def live_movements(self, user_id: UUID, card_id: UUID | None) -> list[Stored[CardMovement]]:
+        query = (
+            select(MovementRow)
+            .where(MovementRow.user_id == user_id, MovementRow.deleted_at.is_(None))
+            .order_by(MovementRow.occurred_at.desc(), MovementRow.id)
+        )
+        if card_id is not None:
+            query = query.where(MovementRow.card_id == card_id)
+        return [movement_from(row) for row in self._db.scalars(query)]
+
+    def has_card(self, user_id: UUID, card_id: UUID) -> bool:
+        query = select(CardRow.id).where(CardRow.user_id == user_id, CardRow.id == card_id)
+        return self._db.scalars(query).one_or_none() is not None
+
     # --- Escrituras de la subida -----------------------------------------------------------------
 
     def find(

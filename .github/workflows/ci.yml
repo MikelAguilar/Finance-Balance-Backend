@@ -318,6 +318,13 @@ jobs:
           curl --fail -X POST "$api/finance/sync" -H "Content-Type: application/json" \
             -H "Authorization: Bearer $access" -d '{"cursor": 0}' \
             | jq -e '.data.changes | (.cards | length == 2) and (.movements | length == 4) and (.monthly_income | length == 1)'
+          # Lectura para probar a mano: lo vivo de la cuenta, por el gateway y con sesión.
+          auth="Authorization: Bearer $access"
+          curl --fail "$api/finance/cards" -H "$auth" | jq -e '[.data[].data.name] == ["Azul", "Oro"]'
+          oro=$(curl --fail "$api/finance/cards" -H "$auth" | jq -r '.data[] | select(.data.name == "Oro") | .id')
+          curl --fail "$api/finance/movements" -H "$auth" | jq -e '.data | length == 4'
+          curl --fail "$api/finance/movements?card_id=$oro" -H "$auth" | jq -e '.data | length == 3'
+          test "$(curl -s -o /dev/null -w "%{http_code}" "$api/finance/cards")" = "401"
       - if: failure()
         run: docker compose logs
       - if: always()
