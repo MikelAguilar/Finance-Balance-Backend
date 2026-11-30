@@ -71,3 +71,20 @@ class SyncStore(Protocol):
 
 class OpenStore(Protocol):
     def __call__(self) -> AbstractContextManager[SyncStore]: ...
+
+
+class ReadStore(Protocol):
+    """Lo vivo de una cuenta (sin lo borrado), para leer; nunca escribe."""
+
+    def live_cards(self, user_id: UUID) -> list[Stored[Card]]:
+        """Por nombre."""
+
+    def live_movements(self, user_id: UUID, card_id: UUID | None) -> list[Stored[CardMovement]]:
+        """Del más reciente al más antiguo; con card_id, solo los de esa tarjeta."""
+
+    def has_card(self, user_id: UUID, card_id: UUID) -> bool:
+        """Si la tarjeta es de la cuenta, aunque esté borrada."""
+
+
+class OpenReadStore(Protocol):
+    def __call__(self) -> AbstractContextManager[ReadStore]: ...
