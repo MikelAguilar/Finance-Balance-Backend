@@ -27,7 +27,7 @@ def log_in(client, device_id="telefono", email=EMAIL, device_name=None):
         },
     )
     assert response.status_code == 201
-    return response.json()
+    return response.json()["data"]
 
 
 def auth(tokens):
@@ -44,7 +44,7 @@ def test_profile_shows_the_names_given_at_registration(client) -> None:
     response = client.get("/me", headers=auth(tokens))
 
     assert response.status_code == 200
-    profile = response.json()
+    profile = response.json()["data"]
     assert profile["email"] == EMAIL
     assert (profile["first_name"], profile["last_name"]) == ("Luis Miguel", "Aguilar García")
     assert set(profile) == {"id", "email", "first_name", "last_name", "created_at"}
@@ -69,8 +69,9 @@ def test_update_both_names_and_read_them_back(client) -> None:
     )
 
     assert updated.status_code == 200
-    assert (updated.json()["first_name"], updated.json()["last_name"]) == ("Ana", "López Pérez")
-    profile = client.get("/me", headers=auth(tokens)).json()
+    names = updated.json()["data"]
+    assert (names["first_name"], names["last_name"]) == ("Ana", "López Pérez")
+    profile = client.get("/me", headers=auth(tokens)).json()["data"]
     assert (profile["first_name"], profile["last_name"]) == ("Ana", "López Pérez")
 
 
@@ -86,7 +87,7 @@ def test_update_changes_only_what_is_sent(client, change, expected) -> None:
     register(client)
     tokens = log_in(client)
 
-    profile = client.patch("/me", json=change, headers=auth(tokens)).json()
+    profile = client.patch("/me", json=change, headers=auth(tokens)).json()["data"]
 
     assert (profile["first_name"], profile["last_name"]) == expected
 
@@ -109,7 +110,8 @@ def test_unusual_names_are_stored_exactly(client, engine, field, name) -> None:
     register(client)
     tokens = log_in(client)
 
-    assert client.patch("/me", json={field: name}, headers=auth(tokens)).json()[field] == name
+    updated = client.patch("/me", json={field: name}, headers=auth(tokens))
+    assert updated.json()["data"][field] == name
     with engine.connect() as connection:
         stored = connection.execute(text(f"SELECT {field} FROM auth.users")).scalar_one()
     assert stored == name
@@ -123,7 +125,7 @@ def test_names_cannot_be_cleared_with_null(client, field) -> None:
     response = client.patch("/me", json={field: None}, headers=auth(tokens))
 
     assert response.status_code == 422
-    profile = client.get("/me", headers=auth(tokens)).json()
+    profile = client.get("/me", headers=auth(tokens)).json()["data"]
     assert (profile["first_name"], profile["last_name"]) == ("Luis Miguel", "Aguilar García")
 
 
@@ -134,7 +136,7 @@ def test_names_are_shared_by_every_device_and_survive_a_new_login(client) -> Non
 
     tablet = log_in(client, "tableta")
 
-    assert client.get("/me", headers=auth(tablet)).json()["first_name"] == "Luis"
+    assert client.get("/me", headers=auth(tablet)).json()["data"]["first_name"] == "Luis"
 
 
 @pytest.mark.parametrize(
@@ -154,7 +156,7 @@ def test_rejected_update_changes_neither_name(client, body) -> None:
     response = client.patch("/me", json=body, headers=auth(tokens))
 
     assert response.status_code == 422
-    profile = client.get("/me", headers=auth(tokens)).json()
+    profile = client.get("/me", headers=auth(tokens)).json()["data"]
     assert (profile["first_name"], profile["last_name"], profile["email"]) == (
         "Luis Miguel",
         "Aguilar García",
@@ -178,8 +180,8 @@ def test_each_account_only_sees_and_edits_its_own_profile(client) -> None:
 
     client.patch("/me", json={"first_name": "Cambiado"}, headers=auth(ana))
 
-    assert client.get("/me", headers=auth(luis)).json()["first_name"] == "Luis Miguel"
-    assert client.get("/me", headers=auth(ana)).json()["email"] == OTHER_EMAIL
+    assert client.get("/me", headers=auth(luis)).json()["data"]["first_name"] == "Luis Miguel"
+    assert client.get("/me", headers=auth(ana)).json()["data"]["email"] == OTHER_EMAIL
 
 
 # ------------------------------------------------------------------ lista de dispositivos
@@ -193,7 +195,7 @@ def test_device_list_marks_the_current_device(client) -> None:
     response = client.get("/sessions", headers=auth(phone))
 
     assert response.status_code == 200
-    devices = {d["device_name"]: d for d in response.json()}
+    devices = {d["device_name"]: d for d in response.json()["data"]}
     assert set(devices) == {"Pixel 8", "Galaxy Tab"}
     assert devices["Pixel 8"]["current"] is True
     assert devices["Galaxy Tab"]["current"] is False
@@ -206,7 +208,7 @@ def test_device_list_never_exposes_tokens_or_device_ids(client) -> None:
 
     body = client.get("/sessions", headers=auth(tokens))
 
-    assert set(body.json()[0]) == {
+    assert set(body.json()["data"][0]) == {
         "id",
         "device_name",
         "created_at",
@@ -224,7 +226,7 @@ def test_device_list_is_ordered_by_last_use(client) -> None:
     tablet = log_in(client, "tableta")
     renewed = client.post("/sessions/refresh", json={"refresh_token": phone["refresh_token"]})
 
-    listed = client.get("/sessions", headers=auth(tablet)).json()
+    listed = client.get("/sessions", headers=auth(tablet)).json()["data"]
 
     assert [d["id"] for d in listed] == [phone["session_id"], tablet["session_id"]]
     assert renewed.status_code == 200
@@ -246,7 +248,7 @@ def test_device_list_hides_closed_expired_and_other_accounts(client, engine) -> 
             {"id": expired["session_id"]},
         )
 
-    listed = client.get("/sessions", headers=auth(current)).json()
+    listed = client.get("/sessions", headers=auth(current)).json()["data"]
 
     assert [d["id"] for d in listed] == [current["session_id"]]
 
@@ -255,7 +257,7 @@ def test_device_list_timestamps_are_consistent(client) -> None:
     register(client)
     tokens = log_in(client)
 
-    (device,) = client.get("/sessions", headers=auth(tokens)).json()
+    (device,) = client.get("/sessions", headers=auth(tokens)).json()["data"]
 
     created = datetime.fromisoformat(device["created_at"])
     last_used = datetime.fromisoformat(device["last_used_at"])
@@ -275,13 +277,19 @@ def test_closing_another_device_logs_it_out_everywhere(client) -> None:
 
     response = client.delete(f"/sessions/{tablet['session_id']}", headers=auth(phone))
 
-    assert response.status_code == 204
-    assert response.content == b""
+    assert response.status_code == 200
+    assert response.json() == {
+        "success": True,
+        "code": 200,
+        "data": None,
+        "message": "Dispositivo cerrado.",
+        "errors": [],
+    }
     assert client.get("/me", headers=auth(tablet)).status_code == 401
     refresh = client.post("/sessions/refresh", json={"refresh_token": tablet["refresh_token"]})
     assert refresh.status_code == 401
     assert client.get("/me", headers=auth(phone)).status_code == 200
-    assert [d["id"] for d in client.get("/sessions", headers=auth(phone)).json()] == [
+    assert [d["id"] for d in client.get("/sessions", headers=auth(phone)).json()["data"]] == [
         phone["session_id"]
     ]
 
@@ -290,26 +298,26 @@ def test_closing_the_current_device_by_id_logs_out(client) -> None:
     register(client)
     phone = log_in(client)
 
-    assert client.delete(f"/sessions/{phone['session_id']}", headers=auth(phone)).status_code == 204
+    assert client.delete(f"/sessions/{phone['session_id']}", headers=auth(phone)).status_code == 200
     assert client.get("/sessions", headers=auth(phone)).status_code == 401
 
 
-def test_closing_the_same_device_twice_returns_204_both_times(client, engine) -> None:
+def test_closing_the_same_device_twice_returns_200_both_times(client, engine) -> None:
     register(client)
     phone, tablet = log_in(client, "telefono"), log_in(client, "tableta")
     path = f"/sessions/{tablet['session_id']}"
 
-    assert client.delete(path, headers=auth(phone)).status_code == 204
+    assert client.delete(path, headers=auth(phone)).status_code == 200
     with engine.connect() as connection:
         query = text("SELECT revoked_at FROM auth.sessions WHERE id = :id")
         first = connection.execute(query, {"id": tablet["session_id"]}).scalar_one()
-    assert client.delete(path, headers=auth(phone)).status_code == 204
+    assert client.delete(path, headers=auth(phone)).status_code == 200
     with engine.connect() as connection:
         second = connection.execute(query, {"id": tablet["session_id"]}).scalar_one()
     assert first == second
 
 
-def test_closing_an_expired_device_returns_204(client, engine) -> None:
+def test_closing_an_expired_device_returns_200(client, engine) -> None:
     register(client)
     phone, tablet = log_in(client, "telefono"), log_in(client, "tableta")
     with engine.begin() as connection:
@@ -319,7 +327,7 @@ def test_closing_an_expired_device_returns_204(client, engine) -> None:
         )
 
     assert (
-        client.delete(f"/sessions/{tablet['session_id']}", headers=auth(phone)).status_code == 204
+        client.delete(f"/sessions/{tablet['session_id']}", headers=auth(phone)).status_code == 200
     )
 
 
@@ -331,7 +339,13 @@ def test_another_accounts_session_returns_404_and_stays_open(client) -> None:
     response = client.delete(f"/sessions/{ana['session_id']}", headers=auth(luis))
 
     assert response.status_code == 404
-    assert response.json() == {"detail": "La sesión no existe."}
+    assert response.json() == {
+        "success": False,
+        "code": 404,
+        "data": None,
+        "message": "La sesión no existe.",
+        "errors": [{"code": "session_not_found", "field": None, "message": "La sesión no existe."}],
+    }
     assert client.get("/me", headers=auth(ana)).status_code == 200
 
 
@@ -349,7 +363,7 @@ def test_uppercase_session_id_is_the_same_session(client) -> None:
 
     path = f"/sessions/{tablet['session_id'].upper()}"
 
-    assert client.delete(path, headers=auth(phone)).status_code == 204
+    assert client.delete(path, headers=auth(phone)).status_code == 200
     assert client.get("/me", headers=auth(tablet)).status_code == 401
 
 
@@ -360,7 +374,7 @@ def test_a_closed_device_can_log_in_again_and_appears_once(client) -> None:
 
     again = log_in(client, "tableta")
 
-    listed = client.get("/sessions", headers=auth(phone)).json()
+    listed = client.get("/sessions", headers=auth(phone)).json()["data"]
     assert sorted(d["id"] for d in listed) == sorted([phone["session_id"], again["session_id"]])
 
 

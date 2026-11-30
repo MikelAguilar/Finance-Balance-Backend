@@ -8,7 +8,7 @@ def register(client, email=EMAIL):
     body = {"email": email, "password": PASSWORD, "first_name": "Luis", "last_name": "Aguilar"}
     response = client.post("/register", json=body)
     assert response.status_code == 201
-    return response.json()
+    return response.json()["data"]
 
 
 def log_in(client, device_id="telefono", email=EMAIL):

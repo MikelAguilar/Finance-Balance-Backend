@@ -141,7 +141,7 @@ def test_register_without_a_required_field_returns_422(client, missing) -> None:
     response = client.post("/register", json=body)
 
     assert response.status_code == 422
-    assert response.json()["detail"][0]["loc"] == ["body", missing]
+    assert response.json()["errors"][0]["field"] == missing
 
 
 @pytest.mark.parametrize("field", ["first_name", "last_name"])
@@ -308,7 +308,9 @@ def test_invalid_profile_names_are_rejected(signed_in, field, value) -> None:
 def test_null_name_explains_that_it_cannot_be_cleared(signed_in) -> None:
     response = signed_in.patch("/me", json={"last_name": None})
 
-    assert "no se pueden borrar" in response.json()["detail"][0]["msg"]
+    (error,) = response.json()["errors"]
+    assert error["field"] == "last_name"
+    assert "no se pueden borrar" in error["message"]
 
 
 @pytest.mark.parametrize(

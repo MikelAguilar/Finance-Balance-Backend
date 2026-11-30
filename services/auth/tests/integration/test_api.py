@@ -35,7 +35,7 @@ def test_register_creates_account(client, engine) -> None:
     response = register(client, email="Luis@Example.com")
 
     assert response.status_code == 201
-    body = response.json()
+    body = response.json()["data"]
     assert body["email"] == "luis@example.com"
     assert (body["first_name"], body["last_name"]) == ("Luis Miguel", "Aguilar García")
     assert set(body) == {"id", "email", "first_name", "last_name", "created_at"}
@@ -48,7 +48,8 @@ def test_register_creates_account(client, engine) -> None:
 
 
 def test_register_trims_spaces_around_the_names(client) -> None:
-    body = register(client, first_name="  Luis Miguel ", last_name="\tAguilar García\n").json()
+    response = register(client, first_name="  Luis Miguel ", last_name="\tAguilar García\n")
+    body = response.json()["data"]
 
     assert (body["first_name"], body["last_name"]) == ("Luis Miguel", "Aguilar García")
 
@@ -70,7 +71,7 @@ def test_register_trims_spaces_around_the_names(client) -> None:
     ],
 )
 def test_unusual_names_are_registered_exactly(client, engine, first_name, last_name) -> None:
-    body = register(client, first_name=first_name, last_name=last_name).json()
+    body = register(client, first_name=first_name, last_name=last_name).json()["data"]
 
     assert (body["first_name"], body["last_name"]) == (first_name, last_name)
     with engine.connect() as connection:
@@ -112,7 +113,8 @@ def test_register_without_first_or_last_name_returns_422(client, missing) -> Non
     response = client.post("/register", json=body)
 
     assert response.status_code == 422
-    assert missing in str(response.json()["detail"])
+    errors = response.json()["errors"]
+    assert {"code": "missing", "field": missing, "message": "El campo es obligatorio."} in errors
 
 
 def test_two_people_can_share_the_same_name(client) -> None:
@@ -136,16 +138,18 @@ def test_register_short_password_returns_422_with_reason(client) -> None:
     response = register(client, password="corta")
 
     assert response.status_code == 422
-    assert "12" in response.json()["detail"]
+    (error,) = response.json()["errors"]
+    assert (error["code"], error["field"]) == ("weak_password", "password")
+    assert "12" in error["message"]
 
 
 def test_login_returns_tokens_and_stores_only_the_hash(client, engine) -> None:
-    user_id = register(client).json()["id"]
+    user_id = register(client).json()["data"]["id"]
 
     response = log_in(client)
 
     assert response.status_code == 201
-    body = response.json()
+    body = response.json()["data"]
     assert body["token_type"] == "bearer"
     claims = jwt.decode(body["access_token"], JWT_SECRET, algorithms=["HS256"])
     assert claims["sub"] == user_id
