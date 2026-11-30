@@ -31,9 +31,10 @@ def store(engine) -> Iterator[SqlSyncStore]:
 def account(insert, make_card, make_movement) -> dict:
     """Una cuenta con dos tarjetas vivas y una borrada, y otra cuenta ajena."""
     user = uuid4()
-    # Insertadas al revés del orden esperado (por nombre).
-    zafiro = make_card(user_id=user, name="Zafiro")
-    azul = make_card(user_id=user, name="Azul")
+    # Insertadas al revés del orden esperado (por nombre), y con ids fijos en el orden contrario al
+    # nombre: así ordenar solo por id (o por orden de inserción) también falla.
+    zafiro = make_card(user_id=user, name="Zafiro", id=FIRST)
+    azul = make_card(user_id=user, name="Azul", id=SECOND)
     borrada = make_card(user_id=user, name="Borrada", deleted_at=DELETED)
     ajena = make_card(name="Ajena")
     for card in (zafiro, azul, borrada, ajena):
