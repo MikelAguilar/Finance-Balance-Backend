@@ -77,6 +77,14 @@ Solo el gateway publica un puerto. Los servicios se comunican por la red interna
 
 El archivo `.env` contiene secretos locales y nunca se sube al repositorio.
 
+### Cuenta de prueba
+
+`tools/sembrar.py` crea `tester@mail.com` («Tester» «Prueba») con 2 tarjetas, 4 movimientos (contado, 12 MSI, pendiente de revisar y un pago) y un ingreso mensual (`tools/datos-de-prueba.json`), usando la API igual que la app. Es para mover la app y los servicios a mano.
+
+- **Una sola vez:** si la cuenta ya tiene datos, no los toca; lo que cambies como tester se queda. Los despliegues no la tocan (la base vive en su volumen) y el script nunca corre solo.
+- **Local** (con el backend corriendo): `.venv\Scripts\python.exe tools\sembrar.py`. Contraseña `1234`: como la API exige 12 caracteres, el script registra con una temporal y la cambia directo en tu base, solo si es `localhost` y `APP_ENV` no es `production`.
+- **Producción:** `.venv\Scripts\python.exe tools\sembrar.py --api https://api.risteyra.com`. Te pide la contraseña (mínimo 12, no se ve al escribirla); guárdala en tu gestor de contraseñas.
+
 ### Correr sin Docker (Windows)
 
 Para una PC donde Docker Desktop no puede funcionar (por ejemplo, si Windows no logra activar la Plataforma de máquina virtual). Se usan las mismas direcciones, `.env` y Caddyfile; solo cambia quién corre cada pieza.
