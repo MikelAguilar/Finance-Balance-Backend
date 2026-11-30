@@ -131,22 +131,41 @@ Swagger solo está disponible en desarrollo. En producción se desactiva.
 
 ## Endpoints
 
+### Formato de todas las respuestas
+
+Toda respuesta de la API (también los errores del gateway) tiene la misma forma:
+
+```json
+{ "success": true, "code": 200, "data": { "...": "..." }, "message": null, "errors": [] }
+```
+
+```json
+{ "success": false, "code": 422, "data": null, "message": "Hay campos con errores.",
+  "errors": [ { "code": "missing", "field": "last_name", "message": "El campo es obligatorio." } ] }
+```
+
+- `code` repite el código HTTP; la app debe seguir mirando también el código HTTP y sus cabeceras (`Retry-After` en el `429`, `WWW-Authenticate` en el `401`).
+- Cada error trae `code` (texto estable en inglés: la app decide con él, nunca con el mensaje), `field` (qué dato falló, con su ruta en la subida, o `null`) y `message` (en español, para mostrar).
+- `errors` siempre es una lista (vacía si todo salió bien); `data` es `null` en los errores y en las acciones que no devuelven nada (cerrar sesión, cambiar contraseña…), que responden `200` con un `message`.
+- Códigos de auth: `missing_token`, `invalid_token`, `invalid_credentials`, `invalid_refresh_token`, `account_not_found`, `email_taken`, `weak_password`, `too_many_attempts`, `session_not_found`, `wrong_password`. En `/finance/sync`, el `code` de un rechazo es la regla (`required`, `range`, `not_found`…). Validación: el tipo de Pydantic (`missing`, `string_too_short`…). Gateway: `not_found`, `payload_too_large`, `service_unavailable`. Inesperado: `internal_error`.
+- Excepciones: la raíz `https://api.risteyra.com` responde «En línea» en texto, y `/auth/verify` (interno del gateway) responde `204` sin cuerpo.
+
 | Método | Ruta (en el gateway) | Descripción |
 |--------|----------------------|-------------|
-| GET    | `/health`            | Indica si el gateway está activo. |
+| GET    | `/health`            | Indica si el gateway está activo (`data.status` = `ok`). |
 | GET    | `/auth/health`       | Indica si el servicio de autenticación está activo. |
 | GET    | `/finance/health`    | Indica si el servicio de finanzas está activo. Requiere sesión activa (`401` sin ella). |
-| POST   | `/finance/sync`      | Aplica los cambios que sube la app (`sent_at` y `changes`, opcionales) y descarga lo que cambió en la cuenta después de `cursor` (`{"cursor": 0}` la primera vez), en páginas de 500, con el `cursor` nuevo y `has_more`. Requiere sesión activa. `422` con ruta, campo y regla si algo no es válido; entonces no se guarda nada. |
+| POST   | `/finance/sync`      | Aplica los cambios que sube la app (`sent_at` y `changes`, opcionales) y descarga lo que cambió en la cuenta después de `cursor` (`{"cursor": 0}` la primera vez), en páginas de 500, con el `cursor` nuevo y `has_more`. Requiere sesión activa. `422` con la regla en `code` y la ruta del dato en `field` si algo no es válido; entonces no se guarda nada. |
 | POST   | `/auth/register`     | Crea una cuenta con `first_name`, `last_name` (todos los apellidos en un campo; 1 a 100 caracteres cada uno, sin caracteres de control), correo y contraseña (12 a 128 caracteres). `201`; `409` si el correo ya existe; `422` si falta un dato o no es válido. |
 | POST   | `/auth/sessions`     | Inicia sesión en un dispositivo (`device_id`, `device_name`). Devuelve el token de acceso (15 min) y el refresh token (90 días). `401` si las credenciales no son válidas; `429` (con `Retry-After`) tras 5 fallos del mismo correo en 15 minutos. |
 | POST   | `/auth/sessions/refresh` | Entrega tokens nuevos a cambio del refresh token, que deja de servir. Reutilizar uno viejo cierra la sesión. `401` si no es válido. |
-| DELETE | `/auth/sessions/current` | Cierra la sesión de este dispositivo. Requiere `Authorization: Bearer <token de acceso>`. `204`. |
-| PUT    | `/auth/password` | Cambia la contraseña (pide la actual) y cierra los demás dispositivos. `204`; `403` si la actual no es correcta. |
+| DELETE | `/auth/sessions/current` | Cierra la sesión de este dispositivo. Requiere `Authorization: Bearer <token de acceso>`. `200` con `message`. |
+| PUT    | `/auth/password` | Cambia la contraseña (pide la actual) y cierra los demás dispositivos. `200` con `message`; `403` si la actual no es correcta. |
 | GET    | `/auth/me` | Perfil de la cuenta: id, correo, nombre, apellidos y fecha de alta. |
 | PATCH  | `/auth/me` | Cambia el nombre, los apellidos o los dos; lo que no se envía queda igual. No se pueden borrar (`null` da `422`). Solo acepta `first_name` y `last_name`. |
-| DELETE | `/auth/me` | Elimina la cuenta. Pide la contraseña en el cuerpo (`{"password": "..."}`). Cierra la sesión de todos los dispositivos y el correo queda libre para registrarse otra vez. `204`; `403` si la contraseña no es correcta. |
+| DELETE | `/auth/me` | Elimina la cuenta. Pide la contraseña en el cuerpo (`{"password": "..."}`). Cierra la sesión de todos los dispositivos y el correo queda libre para registrarse otra vez. `200` con `message`; `403` si la contraseña no es correcta. |
 | GET    | `/auth/sessions` | Dispositivos con sesión activa, del uso más reciente al más antiguo; `current` marca este dispositivo. |
-| DELETE | `/auth/sessions/{id}` | Cierra la sesión de otro dispositivo (o de este). `204`, también si ya estaba cerrada; `404` si no existe o es de otra cuenta. |
+| DELETE | `/auth/sessions/{id}` | Cierra la sesión de otro dispositivo (o de este). `200`, también si ya estaba cerrada; `404` si no existe o es de otra cuenta. |
 
 Los endpoints de `/auth/me`, `/auth/sessions` (GET y DELETE) y `/auth/password` requieren `Authorization: Bearer <token de acceso>`.
 
