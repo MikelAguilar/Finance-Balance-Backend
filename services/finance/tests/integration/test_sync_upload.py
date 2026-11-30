@@ -12,6 +12,7 @@ from sqlalchemy.orm import sessionmaker
 
 from finance_service.application.sync import Sync
 from finance_service.config import Settings
+from finance_service.domain.errors import RULE_MESSAGES
 from finance_service.infrastructure.repositories import sql_store
 from finance_service.main import create_app
 
@@ -63,7 +64,7 @@ class Phone:
     def send(self, **changes) -> dict:
         response = self.post(**changes)
         assert response.status_code == 200, response.text
-        return response.json()
+        return response.json()["data"]
 
 
 @pytest.fixture
@@ -321,8 +322,13 @@ def test_a_replaced_income_does_not_clash_with_a_new_one(
 
 
 def rejection(response) -> dict:
+    """El único error del rechazo: qué campo (con su ruta en la subida) y qué regla."""
     assert response.status_code == 422, response.text
-    return response.json()["detail"]
+    body = response.json()
+    (error,) = body["errors"]
+    assert (body["success"], body["code"], body["data"]) == (False, 422, None)
+    assert body["message"] == error["message"] == RULE_MESSAGES[error["code"]]
+    return {"field": error["field"], "rule": error["code"]}
 
 
 def test_a_movement_of_a_card_that_does_not_exist_rejects_the_whole_upload(phone, engine) -> None:
@@ -332,8 +338,7 @@ def test_a_movement_of_a_card_that_does_not_exist_rejects_the_whole_upload(phone
     )
 
     assert rejection(response) == {
-        "path": "changes.movements[0]",
-        "field": "card.key",
+        "field": "changes.movements[0].card.key",
         "rule": "not_found",
     }
     assert count(engine, "cards", phone.user) == 0
@@ -341,7 +346,7 @@ def test_a_movement_of_a_card_that_does_not_exist_rejects_the_whole_upload(phone
 
 def test_a_card_id_that_does_not_exist_is_not_found(phone) -> None:
     response = phone.post(movements=[change(MOVEMENT, card={"id": str(uuid4())})])
-    assert rejection(response)["field"] == "card.id"
+    assert rejection(response)["field"] == "changes.movements[0].card.id"
     assert rejection(response)["rule"] == "not_found"
 
 
@@ -350,8 +355,7 @@ def test_editing_a_record_that_does_not_exist_is_not_found(phone) -> None:
         monthly_income=[change({"amount_cents": 1}, id=str(uuid4()), base_version=1)]
     )
     assert rejection(response) == {
-        "path": "changes.monthly_income[0]",
-        "field": "id",
+        "field": "changes.monthly_income[0].id",
         "rule": "not_found",
     }
 
@@ -377,8 +381,7 @@ def test_an_invalid_movement_rejects_the_cards_of_the_same_upload(phone, engine)
     )
 
     assert rejection(response) == {
-        "path": "changes.movements[0]",
-        "field": "amount_cents",
+        "field": "changes.movements[0].amount_cents",
         "rule": "range",
     }
     assert count(engine, "cards", phone.user) == 0
@@ -388,8 +391,7 @@ def test_editing_a_card_that_does_not_exist_names_its_position(phone) -> None:
     missing = change(CARD, id=str(uuid4()), base_version=1)
 
     assert rejection(phone.post(cards=[change(CARD), missing])) == {
-        "path": "changes.cards[1]",
-        "field": "id",
+        "field": "changes.cards[1].id",
         "rule": "not_found",
     }
 
@@ -400,8 +402,7 @@ def test_editing_a_movement_that_does_not_exist_names_its_position(phone) -> Non
     missing = change(MOVEMENT, id=str(uuid4()), base_version=1, card={"id": card["id"]})
 
     assert rejection(phone.post(movements=[ok, missing])) == {
-        "path": "changes.movements[1]",
-        "field": "id",
+        "field": "changes.movements[1].id",
         "rule": "not_found",
     }
 
@@ -601,7 +602,7 @@ def test_a_deleted_record_is_still_in_the_base_months_later(client, engine) -> N
     answer = phone.post(sent_at=months_later)
 
     assert answer.status_code == 200
-    assert answer.json()["changes"]["cards"][0]["deleted_at"] is not None
+    assert answer.json()["data"]["changes"]["cards"][0]["deleted_at"] is not None
     assert count(engine, "cards", phone.user) == 1
 
 
@@ -614,8 +615,7 @@ def test_deleting_a_movement_that_does_not_exist_names_its_position(phone, engin
     missing = {**deletion(movement), "id": str(uuid4())}
 
     assert rejection(phone.post(movements=[deletion(movement), missing])) == {
-        "path": "changes.movements[1]",
-        "field": "id",
+        "field": "changes.movements[1].id",
         "rule": "not_found",
     }
     assert row(engine, "movements", movement["id"])["deleted_at"] is None

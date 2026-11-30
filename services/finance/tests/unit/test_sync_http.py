@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from finance_service.application.sync import Result, Results, Sync, SyncResult
 from finance_service.domain.download import CardMovement, Page, Stored
+from finance_service.domain.errors import RULE_MESSAGES
 from finance_service.domain.model import (
     Card,
     Installment,
@@ -133,10 +134,16 @@ def test_the_download_is_for_the_user_the_gateway_verified(client) -> None:
 
     assert response.status_code == 200
     assert response.json() == {
-        "results": {"cards": [], "movements": [], "monthly_income": []},
-        "cursor": 9,
-        "has_more": False,
-        "changes": {"cards": [], "movements": [], "monthly_income": []},
+        "success": True,
+        "code": 200,
+        "data": {
+            "results": {"cards": [], "movements": [], "monthly_income": []},
+            "cursor": 9,
+            "has_more": False,
+            "changes": {"cards": [], "movements": [], "monthly_income": []},
+        },
+        "message": None,
+        "errors": [],
     }
     assert fake.calls == [(USER, {"cursor": 4})]
 
@@ -152,18 +159,19 @@ def test_without_a_verified_user_it_is_a_401(client, headers: dict) -> None:
 
 
 @pytest.mark.parametrize(
-    ("body", "detail"),
+    ("body", "field", "rule"),
     [
-        ({"cursor": -1}, {"path": "", "field": "cursor", "rule": "range"}),
-        ([1], {"path": "", "field": "body", "rule": "type"}),
+        ({"cursor": -1}, "cursor", "range"),
+        ([1], "body", "type"),
         (
             {"cursor": 0, "sent_at": "2026-11-26T05:30:00-06:00", "changes": {"cards": [{}]}},
-            {"path": "changes.cards[0]", "field": "key", "rule": "required"},
+            "changes.cards[0].key",
+            "required",
         ),
     ],
 )
-def test_an_invalid_body_is_a_422_that_names_the_path_the_field_and_the_rule(
-    client, body: object, detail: dict
+def test_an_invalid_body_is_a_422_that_names_the_field_and_the_rule(
+    client, body: object, field: str, rule: str
 ) -> None:
     client, _ = client
     client.app.state.sync = Sync(no_database)
@@ -171,7 +179,14 @@ def test_an_invalid_body_is_a_422_that_names_the_path_the_field_and_the_rule(
     response = client.post("/sync", json=body, headers={"X-User-Id": str(USER)})
 
     assert response.status_code == 422
-    assert response.json() == {"detail": detail}
+    message = RULE_MESSAGES[rule]
+    assert response.json() == {
+        "success": False,
+        "code": 422,
+        "data": None,
+        "message": message,
+        "errors": [{"code": rule, "field": field, "message": message}],
+    }
 
 
 def test_the_user_is_checked_before_the_body(client) -> None:
@@ -187,7 +202,8 @@ def test_each_result_says_how_the_change_ended_and_how_the_record_is(client) -> 
     results = Results([Result(applied, True, card)], [], [Result(lost, False, income)])
     fake.answer = SyncResult(results, Page([], [], [], cursor=9, has_more=False))
 
-    body = client.post("/sync", json={"cursor": 0}, headers={"X-User-Id": str(USER)}).json()
+    response = client.post("/sync", json={"cursor": 0}, headers={"X-User-Id": str(USER)})
+    body = response.json()["data"]
 
     assert body["results"] == {
         "cards": [{"change_id": str(applied), "status": "applied", "record": card_json(card)}],

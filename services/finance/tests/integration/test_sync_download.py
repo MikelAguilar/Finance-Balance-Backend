@@ -41,7 +41,7 @@ def download_in_pages_of(engine):
 def sync(client: TestClient, user_id: UUID, cursor: int) -> dict:
     response = client.post("/sync", json={"cursor": cursor}, headers={"X-User-Id": str(user_id)})
     assert response.status_code == 200, response.text
-    return response.json()
+    return response.json()["data"]
 
 
 def touch(engine, table: str, id: UUID) -> None:
