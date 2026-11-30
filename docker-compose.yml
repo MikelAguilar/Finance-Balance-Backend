@@ -61,6 +61,8 @@ services:
       - "127.0.0.1:8000:8080"
     volumes:
       - ./gateway/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Swagger único en /docs (solo desarrollo; en producción el Caddyfile responde 404).
+      - ./gateway/docs:/srv/docs:ro
     depends_on:
       auth:
         condition: service_healthy

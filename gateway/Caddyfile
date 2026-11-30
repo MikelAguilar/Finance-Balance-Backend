@@ -63,6 +63,21 @@
 		respond "En línea" 200
 	}
 
+	# Swagger único (solo desarrollo): auth y finanzas en una sola página con un solo Authorize
+	# (gateway/docs/index.html). En producción no existe: el gateway corre con APP_ENV=production y
+	# los servicios tampoco publican su openapi.json.
+	handle /docs {
+		@produccion expression `{env.APP_ENV} == "production"`
+		handle @produccion {
+			import not_found
+		}
+		handle {
+			root * "{$DOCS_DIR:/srv/docs}"
+			rewrite * /index.html
+			file_server
+		}
+	}
+
 	# Salud del propio gateway.
 	handle /health {
 		header Content-Type application/json

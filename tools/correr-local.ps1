@@ -84,7 +84,9 @@ try {
     $env:SITE_ADDRESS = ':8000'
     $env:AUTH_UPSTREAM = 'localhost:8001'
     $env:FINANCE_UPSTREAM = 'localhost:8002'
-    Write-Host 'Listo: http://localhost:8000/auth/docs y http://localhost:8000/finance/docs (Ctrl+C para detener).'
+    # El Swagger único (http://localhost:8000/docs) es la página gateway/docs/index.html.
+    $env:DOCS_DIR = Join-Path $raiz 'gateway\docs'
+    Write-Host 'Listo: Swagger con todo en http://localhost:8000/docs (Ctrl+C para detener).'
     & $caddy run --config gateway/Caddyfile --adapter caddyfile
 }
 finally {

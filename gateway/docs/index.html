@@ -1,0 +1,80 @@
+<!doctype html>
+<!--
+  Swagger único (solo desarrollo): une las especificaciones de auth y de finanzas en una sola página,
+  con las rutas tal como las publica el gateway (/auth/..., /finance/...) y un solo Authorize.
+  La sirve el gateway en /docs; en producción responde 404 (ver gateway/Caddyfile).
+-->
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Finance Balance API</title>
+    <!-- La misma fuente que usa FastAPI para Swagger, con la versión fija. -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.20.1/swagger-ui.css">
+  </head>
+  <body>
+    <div id="swagger-ui"></div>
+    <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.20.1/swagger-ui-bundle.js"></script>
+    <script>
+      // [grupo en la página, prefijo en el gateway]
+      const SERVICIOS = [
+        ["auth", "/auth"],
+        ["finance", "/finance"],
+      ];
+
+      async function especificacion(prefijo) {
+        const respuesta = await fetch(prefijo + "/openapi.json");
+        if (!respuesta.ok) {
+          throw new Error(prefijo + "/openapi.json respondió " + respuesta.status);
+        }
+        return respuesta.json();
+      }
+
+      async function unir() {
+        const specs = await Promise.all(SERVICIOS.map(([, prefijo]) => especificacion(prefijo)));
+        const unido = {
+          openapi: specs[0].openapi,
+          info: { title: "Finance Balance API", version: specs[0].info.version },
+          // Todo va por el gateway, como en la app.
+          servers: [{ url: "/" }],
+          tags: SERVICIOS.map(([grupo]) => ({ name: grupo })),
+          paths: {},
+          components: {
+            schemas: {},
+            securitySchemes: { HTTPBearer: { type: "http", scheme: "bearer" } },
+          },
+        };
+        specs.forEach((spec, i) => {
+          const [grupo, prefijo] = SERVICIOS[i];
+          for (const [ruta, operaciones] of Object.entries(spec.paths)) {
+            for (const operacion of Object.values(operaciones)) {
+              operacion.tags = [grupo];
+              // Finanzas no declara el token (lo revisa el gateway antes de llegar): aquí sí, para
+              // que el Authorize único lo mande también a /finance/*.
+              if (grupo === "finance") {
+                operacion.security = [{ HTTPBearer: [] }];
+                // X-User-Id la pone el gateway (y borra la que venga de fuera): no es para llenarla.
+                operacion.parameters = (operacion.parameters || []).filter(
+                  (p) => !(p.in === "header" && p.name.toLowerCase() === "x-user-id")
+                );
+              }
+            }
+            unido.paths[prefijo + ruta] = operaciones;
+          }
+          Object.assign(unido.components.schemas, (spec.components || {}).schemas || {});
+        });
+        return unido;
+      }
+
+      unir()
+        .then((spec) => {
+          // persistAuthorization: el token se queda al recargar la página.
+          SwaggerUIBundle({ spec, dom_id: "#swagger-ui", persistAuthorization: true });
+        })
+        .catch((error) => {
+          document.getElementById("swagger-ui").textContent =
+            "No se pudo cargar la API: " + error.message + ". ¿Están corriendo los servicios?";
+        });
+    </script>
+  </body>
+</html>

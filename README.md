@@ -130,12 +130,13 @@ La API corre en una VM e2-micro de Google Cloud (Debian) y responde en `https://
 
 La API se documenta con Swagger (OpenAPI), que FastAPI genera automáticamente:
 
-- Interfaz interactiva: http://localhost:8000/auth/docs
-- Especificación OpenAPI en JSON: http://localhost:8000/auth/openapi.json
+- **Todo en una página: http://localhost:8000/docs.** El gateway sirve `gateway/docs/index.html`, que une las especificaciones de auth y finanzas con las rutas reales (`/auth/...`, `/finance/...`) y un solo **Authorize** para todo.
+- Por servicio: http://localhost:8000/auth/docs y http://localhost:8000/finance/docs.
+- Especificaciones OpenAPI en JSON: http://localhost:8000/auth/openapi.json y http://localhost:8000/finance/openapi.json.
 
 Puedes importar la especificación en Insomnia para hacer pruebas.
 
-Swagger solo está disponible en desarrollo. En producción se desactiva.
+Swagger solo está disponible en desarrollo. En producción se desactiva: los servicios no publican su `openapi.json` y el gateway (con `APP_ENV=production`) responde 404 en `/docs`.
 
 ## Endpoints
 
