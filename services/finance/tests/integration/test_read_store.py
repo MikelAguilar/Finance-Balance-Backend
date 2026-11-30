@@ -3,7 +3,7 @@ real responde GET /cards y GET /movements con esos datos."""
 
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -95,3 +95,29 @@ def test_the_real_app_answers_with_the_stored_data(account, database_url) -> Non
 
     assert [card["data"]["name"] for card in cards] == ["Azul", "Zafiro"]
     assert [m["card"]["id"] for m in movements.json()["data"]] == [azul, azul]
+
+
+FIRST = UUID("00000000-0000-4000-8000-000000000001")
+SECOND = UUID("00000000-0000-4000-8000-000000000002")
+
+
+def test_cards_with_the_same_name_keep_a_stable_order(store, insert, make_card) -> None:
+    user = uuid4()
+    # Se insertan al revés: sin índices, la base las devolvería en este orden si no desempatara.
+    insert("cards", make_card(user_id=user, id=SECOND, name="Oro"))
+    insert("cards", make_card(user_id=user, id=FIRST, name="Oro"))
+
+    assert [card.id for card in store.live_cards(user)] == [FIRST, SECOND]
+
+
+def test_movements_at_the_same_time_keep_a_stable_order(
+    store, insert, make_card, make_movement
+) -> None:
+    card = make_card()
+    insert("cards", card)
+    insert("movements", make_movement(card, id=SECOND, occurred_at=BASE))
+    insert("movements", make_movement(card, id=FIRST, occurred_at=BASE))
+
+    movements = store.live_movements(card["user_id"], None)
+
+    assert [movement.id for movement in movements] == [FIRST, SECOND]
