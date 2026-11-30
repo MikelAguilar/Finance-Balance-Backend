@@ -58,13 +58,8 @@ VALIDATION_MESSAGE = "Hay campos con errores."
 INVALID_VALUE = "El valor no es válido."
 UNEXPECTED = "Ocurrió un error inesperado."
 
-# Errores HTTP que no lanzamos con ApiException (rutas inexistentes, método equivocado…).
+# Errores HTTP que no lanzamos con ApiException: los que da FastAPI por su cuenta.
 GENERIC: dict[int, tuple[str, str]] = {
-    status.HTTP_401_UNAUTHORIZED: (
-        "unauthorized",
-        "Falta iniciar sesión o la sesión no es válida.",
-    ),
-    status.HTTP_403_FORBIDDEN: ("forbidden", "No tienes permiso para esto."),
     status.HTTP_404_NOT_FOUND: ("not_found", "La ruta no existe."),
     status.HTTP_405_METHOD_NOT_ALLOWED: (
         "method_not_allowed",
@@ -78,12 +73,11 @@ VALIDATION_MESSAGES = {
     "extra_forbidden": "Este campo no se acepta.",
     "string_too_short": "El valor es demasiado corto.",
     "string_too_long": "El valor es demasiado largo.",
-    "value_error": INVALID_VALUE,
 }
 # Pydantic antepone esto al mensaje de un ValueError nuestro (que ya está en español).
 VALUE_ERROR_PREFIX = "Value error, "
-# Dónde viene el dato: no forma parte del nombre del campo.
-LOCATIONS = {"body", "query", "path", "header", "cookie"}
+# Dónde viene el dato (el cuerpo o la ruta, en nuestros endpoints): no forma parte del nombre.
+LOCATIONS = {"body", "path"}
 
 
 def failure(
@@ -106,18 +100,17 @@ def field_name(location: tuple[object, ...]) -> str | None:
 
 def validation_item(error: Mapping[str, object]) -> ErrorItem:
     code = str(error["type"])
-    message = str(error.get("msg", ""))
+    message = str(error["msg"])
     if code == "value_error" and message.startswith(VALUE_ERROR_PREFIX):
         message = message.removeprefix(VALUE_ERROR_PREFIX)
     else:
         message = VALIDATION_MESSAGES.get(code, INVALID_VALUE)
     # En un JSON roto, la «ubicación» es la posición del carácter que falló, no un campo.
-    field = None if code == "json_invalid" else field_name(tuple(error.get("loc", ())))
+    field = None if code == "json_invalid" else field_name(tuple(error["loc"]))
     return ErrorItem(code=code, field=field, message=message)
 
 
-async def on_http_error(_: Request, error: Exception) -> JSONResponse:
-    assert isinstance(error, StarletteHTTPException)
+async def on_http_error(_: Request, error: StarletteHTTPException) -> JSONResponse:
     if isinstance(error, ApiException):
         item = ErrorItem(code=error.code, field=error.field, message=error.message)
     else:
@@ -126,8 +119,7 @@ async def on_http_error(_: Request, error: Exception) -> JSONResponse:
     return failure(error.status_code, item.message, [item], error.headers)
 
 
-async def on_validation_error(_: Request, error: Exception) -> JSONResponse:
-    assert isinstance(error, RequestValidationError)
+async def on_validation_error(_: Request, error: RequestValidationError) -> JSONResponse:
     items = [validation_item(item) for item in error.errors()]
     return failure(status.HTTP_422_UNPROCESSABLE_CONTENT, VALIDATION_MESSAGE, items)
 

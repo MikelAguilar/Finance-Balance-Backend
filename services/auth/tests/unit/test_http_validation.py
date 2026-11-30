@@ -377,3 +377,26 @@ def test_profile_of_an_account_deleted_mid_request_returns_401(signed_in, method
 
     assert response.status_code == 401
     assert response.headers["WWW-Authenticate"] == "Bearer"
+
+
+def test_without_a_token_the_401_says_the_token_is_missing(client) -> None:
+    response = client.get("/me")
+
+    message = "Falta el token de acceso."
+    assert response.json() == {
+        "success": False,
+        "code": 401,
+        "data": None,
+        "message": message,
+        "errors": [{"code": "missing_token", "field": None, "message": message}],
+    }
+
+
+def test_with_a_bad_token_the_401_says_the_token_is_invalid(client) -> None:
+    response = client.get("/me", headers={"Authorization": f"Bearer {expired_token()}"})
+
+    message = "Token inválido, vencido o de una sesión cerrada."
+    assert response.status_code == 401
+    assert response.json()["errors"] == [
+        {"code": "invalid_token", "field": None, "message": message}
+    ]

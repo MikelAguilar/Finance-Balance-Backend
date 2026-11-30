@@ -1,9 +1,11 @@
 """El formato común de respuesta: {success, code, data, message, errors} en todo lo que responde un
 servicio, también en los errores que no escribimos nosotros (404, 405, validación, fallos)."""
 
-from fastapi import status
+from uuid import UUID
+
+from fastapi import HTTPException, status
 from fastapi.testclient import TestClient
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from service_common.app import create_service_app
 from service_common.envelope import ApiException, ApiResponse, ok
@@ -162,3 +164,77 @@ def test_unexpected_failure_hides_the_details() -> None:
         500, message, [{"code": "internal_error", "field": None, "message": message}]
     )
     assert "detalle interno" not in response.text
+
+
+class Limits(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: str = Field(min_length=2, max_length=3)
+
+
+class Basket(BaseModel):
+    items: list[Item]
+
+
+def make_strict_client() -> TestClient:
+    app = create_service_app(title="Prueba", production=True)
+
+    @app.post("/limits")
+    def limits(body: Limits) -> None: ...
+
+    @app.post("/baskets")
+    def baskets(body: Basket) -> None: ...
+
+    @app.get("/things/{thing_id}")
+    def thing(thing_id: UUID) -> None: ...
+
+    @app.get("/bad-request")
+    def bad_request() -> None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "texto que no se muestra")
+
+    return TestClient(app)
+
+
+def errors_of(response) -> list[dict]:
+    assert response.status_code == 422
+    return response.json()["errors"]
+
+
+def test_short_text_and_unknown_fields_are_explained() -> None:
+    errors = errors_of(make_strict_client().post("/limits", json={"code": "a", "extra": 1}))
+
+    assert errors == [
+        {"code": "string_too_short", "field": "code", "message": "El valor es demasiado corto."},
+        {"code": "extra_forbidden", "field": "extra", "message": "Este campo no se acepta."},
+    ]
+
+
+def test_long_text_is_explained() -> None:
+    errors = errors_of(make_strict_client().post("/limits", json={"code": "abcd"}))
+
+    message = "El valor es demasiado largo."
+    assert errors == [{"code": "string_too_long", "field": "code", "message": message}]
+
+
+def test_a_field_inside_a_list_names_its_position() -> None:
+    body = {"items": [{"name": "café", "quantity": 1}, {"name": "x", "quantity": 1}]}
+    errors = errors_of(make_strict_client().post("/baskets", json=body))
+
+    message = "El nombre no puede ser x."
+    assert errors == [{"code": "value_error", "field": "items[1].name", "message": message}]
+
+
+def test_a_bad_path_parameter_names_the_parameter() -> None:
+    errors = errors_of(make_strict_client().get("/things/no-es-un-uuid"))
+
+    message = "El valor no es válido."
+    assert errors == [{"code": "uuid_parsing", "field": "thing_id", "message": message}]
+
+
+def test_any_other_http_error_keeps_its_status_with_a_generic_code() -> None:
+    response = make_strict_client().get("/bad-request")
+
+    assert response.status_code == 400
+    message = "El valor no es válido."
+    assert response.json() == failure(
+        400, message, [{"code": "http_error", "field": None, "message": message}]
+    )

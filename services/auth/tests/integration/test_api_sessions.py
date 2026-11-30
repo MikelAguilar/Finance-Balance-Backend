@@ -70,6 +70,7 @@ def test_unknown_refresh_token_returns_401(client) -> None:
     response = client.post("/sessions/refresh", json={"refresh_token": "no-existe"})
 
     assert response.status_code == 401
+    assert response.json()["errors"][0]["code"] == "invalid_refresh_token"
     assert response.headers["WWW-Authenticate"] == "Bearer"
 
 
@@ -110,6 +111,7 @@ def test_change_password_logs_out_other_devices(client) -> None:
     )
 
     assert response.status_code == 200
+    assert response.json()["message"] == "Contraseña cambiada."
     assert client.delete("/sessions/current", headers=bearer(tablet)).status_code == 401
     assert log_in(client, "laptop", PASSWORD).status_code == 401
     assert log_in(client, "laptop", NEW_PASSWORD).status_code == 201

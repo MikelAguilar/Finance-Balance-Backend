@@ -35,6 +35,7 @@ def test_register_creates_account(client, engine) -> None:
     response = register(client, email="Luis@Example.com")
 
     assert response.status_code == 201
+    assert (response.json()["success"], response.json()["code"]) == (True, 201)
     body = response.json()["data"]
     assert body["email"] == "luis@example.com"
     assert (body["first_name"], body["last_name"]) == ("Luis Miguel", "Aguilar García")
@@ -128,6 +129,10 @@ def test_register_duplicate_email_returns_409(client) -> None:
     response = register(client, email="LUIS@example.com")
 
     assert response.status_code == 409
+    message = "El correo ya está registrado."
+    assert response.json()["errors"] == [
+        {"code": "email_taken", "field": "email", "message": message}
+    ]
 
 
 def test_register_invalid_email_returns_422(client) -> None:
