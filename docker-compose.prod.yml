@@ -33,6 +33,8 @@ services:
     <<: *restart
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:?Define SITE_ADDRESS en .env (el dominio de la API)}
+      # Con production, /docs (el Swagger único) responde 404.
+      APP_ENV: production
     # 80 para el reto de Let's Encrypt y la redirección a HTTPS; 443 TCP y UDP (HTTP/3).
     ports: !override
       - "80:80"

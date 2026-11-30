@@ -179,6 +179,7 @@ jobs:
           jq -e '[.services.gateway.ports[].host_ip // ""] | all(. != "127.0.0.1")' prod.json
           jq -e '.services.gateway.environment.SITE_ADDRESS == "api.example.com"' prod.json
           jq -e '[.services[].restart] | all(. == "unless-stopped")' prod.json
+          jq -e '.services.gateway.environment.APP_ENV == "production"' prod.json
       # El mismo Caddyfile, con un dominio, sirve ese dominio (y por eso Caddy activará HTTPS).
       - name: Caddyfile con dominio
         run: |
@@ -194,6 +195,18 @@ jobs:
       - run: curl --fail http://localhost:8000/ | grep -qx "En línea"
       # Swagger (activo en desarrollo) debe funcionar detrás del gateway, con el prefijo /auth.
       - run: curl --fail http://localhost:8000/auth/openapi.json
+      # Swagger único: la página y las dos especificaciones que une, por el gateway.
+      - run: |
+          curl --fail http://localhost:8000/docs | grep -q "swagger-ui-bundle.js"
+          curl --fail http://localhost:8000/finance/openapi.json | jq -e '.paths | has("/cards")'
+      # En producción el gateway no la sirve.
+      - name: Swagger único apagado en producción
+        run: |
+          docker run -d --name gateway-prod -e APP_ENV=production -e SITE_ADDRESS=:8081 -p 8081:8081             -v "$PWD/gateway/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$PWD/gateway/docs:/srv/docs:ro" caddy:2.11.9-alpine
+          code=$(curl -s -o /dev/null -w "%{http_code}" --retry 10 --retry-delay 1 --retry-all-errors http://localhost:8081/health)
+          test "$code" = "200"
+          test "$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8081/docs)" = "404"
+          docker rm -f gateway-prod
       # Flujo de cuenta de punta a punta: gateway → servicio → PostgreSQL.
       - name: Registro, inicio de sesión, renovación y cierre de sesión
         run: |
