@@ -201,12 +201,12 @@ jobs:
           json="Content-Type: application/json"
           curl --fail -X POST "$api/register" -H "$json" \
             -d '{"email": "ci@example.com", "password": "contraseña de prueba de CI", "first_name": "Prueba", "last_name": "de CI"}' \
-            | jq -e '.first_name == "Prueba" and .last_name == "de CI"'
+            | jq -e '.success and .code == 201 and .data.first_name == "Prueba" and .data.last_name == "de CI" and .errors == []'
           tokens=$(curl --fail -X POST "$api/sessions" -H "$json" \
             -d '{"email": "ci@example.com", "password": "contraseña de prueba de CI", "device_id": "ci", "device_name": "CI"}')
-          refresh=$(echo "$tokens" | jq -r .refresh_token)
+          refresh=$(echo "$tokens" | jq -r .data.refresh_token)
           renewed=$(curl --fail -X POST "$api/sessions/refresh" -H "$json" -d "{\"refresh_token\": \"$refresh\"}")
-          access=$(echo "$renewed" | jq -r .access_token)
+          access=$(echo "$renewed" | jq -r .data.access_token)
           curl --fail -X DELETE "$api/sessions/current" -H "Authorization: Bearer $access"
       - name: Perfil y lista de dispositivos
         run: |
@@ -216,22 +216,25 @@ jobs:
           curl --fail -X POST "$api/register" -H "$json" \
             -d "$body, \"first_name\": \"Luis Miguel\", \"last_name\": \"Aguilar García\"}"
           phone=$(curl --fail -X POST "$api/sessions" -H "$json" \
-            -d "$body, \"device_id\": \"telefono\", \"device_name\": \"Teléfono\"}" | jq -r .access_token)
+            -d "$body, \"device_id\": \"telefono\", \"device_name\": \"Teléfono\"}" | jq -r .data.access_token)
           tablet=$(curl --fail -X POST "$api/sessions" -H "$json" \
             -d "$body, \"device_id\": \"tableta\", \"device_name\": \"Tableta\"}")
           curl --fail -X PATCH "$api/me" -H "$json" -H "Authorization: Bearer $phone" \
             -d '{"first_name": "Luis 🙂"}' \
-            | jq -e '.first_name == "Luis 🙂" and .last_name == "Aguilar García"'
-          curl --fail "$api/sessions" -H "Authorization: Bearer $phone" | jq -e 'length == 2'
-          tablet_id=$(echo "$tablet" | jq -r .session_id)
+            | jq -e '.data.first_name == "Luis 🙂" and .data.last_name == "Aguilar García"'
+          curl --fail "$api/sessions" -H "Authorization: Bearer $phone" | jq -e '.data | length == 2'
+          tablet_id=$(echo "$tablet" | jq -r .data.session_id)
           curl --fail -X DELETE "$api/sessions/$tablet_id" -H "Authorization: Bearer $phone"
           code=$(curl -s -o /dev/null -w "%{http_code}" "$api/me" \
-            -H "Authorization: Bearer $(echo "$tablet" | jq -r .access_token)")
+            -H "Authorization: Bearer $(echo "$tablet" | jq -r .data.access_token)")
           test "$code" = "401"
           # Sin apellido, el registro se rechaza.
-          code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$api/register" -H "$json" \
+          code=$(curl -s -o sin_apellido.json -w "%{http_code}" -X POST "$api/register" -H "$json" \
             -d '{"email": "sin.apellido@example.com", "password": "contraseña de prueba de CI", "first_name": "Ana"}')
           test "$code" = "422"
+          # El error trae el formato común: qué campo falló y con qué code.
+          jq -e '.success == false and .code == 422 and .data == null
+            and any(.errors[]; .field == "last_name" and .code == "missing")' sin_apellido.json
       - name: Eliminar la cuenta
         run: |
           api=http://localhost:8000/auth
@@ -240,7 +243,7 @@ jobs:
           curl --fail -X POST "$api/register" -H "$json" \
             -d "$body, \"first_name\": \"Borrar\", \"last_name\": \"Cuenta\"}"
           access=$(curl --fail -X POST "$api/sessions" -H "$json" \
-            -d "$body, \"device_id\": \"ci\", \"device_name\": \"CI\"}" | jq -r .access_token)
+            -d "$body, \"device_id\": \"ci\", \"device_name\": \"CI\"}" | jq -r .data.access_token)
           # Contraseña incorrecta → 403 y la cuenta sigue.
           code=$(curl -s -o /dev/null -w "%{http_code}" -X DELETE "$api/me" -H "$json" \
             -H "Authorization: Bearer $access" -d '{"password": "otra contraseña de CI"}')
@@ -266,14 +269,14 @@ jobs:
           curl --fail -X POST "$api/auth/register" -H "$json" \
             -d "$body, \"first_name\": \"Finanzas\", \"last_name\": \"de CI\"}"
           access=$(curl --fail -X POST "$api/auth/sessions" -H "$json" \
-            -d "$body, \"device_id\": \"ci\", \"device_name\": \"CI\"}" | jq -r .access_token)
+            -d "$body, \"device_id\": \"ci\", \"device_name\": \"CI\"}" | jq -r .data.access_token)
           # Sin token, con un token inventado o con una cabecera de usuario falsa: 401.
           test "$(status "$api/finance/health")" = "401"
           fake="token-inventado"
           test "$(status "$api/finance/health" -H "Authorization: Bearer $fake")" = "401"
           test "$(status "$api/finance/health" -H "X-User-Id: 00000000-0000-0000-0000-000000000001")" = "401"
           # Con sesión activa pasa.
-          curl --fail "$api/finance/health" -H "Authorization: Bearer $access" | jq -e '.status == "ok"'
+          curl --fail "$api/finance/health" -H "Authorization: Bearer $access" | jq -e '.data.status == "ok"'
           # Swagger de finanzas (solo en desarrollo) funciona sin token, con el prefijo /finance.
           curl --fail "$api/finance/openapi.json" | jq -e '.info.title'
           curl --fail "$api/finance/docs" | grep -q "/finance/openapi.json"
@@ -286,9 +289,15 @@ jobs:
       - name: Cuerpo demasiado grande → 413
         run: |
           head -c 2000000 /dev/zero | tr '\0' 'a' > grande.json
-          code=$(curl -s -o /dev/null -w "%{http_code}" -X POST http://localhost:8000/auth/register \
+          code=$(curl -s -o rechazo.json -w "%{http_code}" -X POST http://localhost:8000/auth/register \
             -H "Content-Type: application/json" --data-binary @grande.json)
           test "$code" = "413"
+          # También lo que responde el propio gateway trae el formato común.
+          jq -e '.code == 413 and .errors[0].code == "payload_too_large"' rechazo.json
+          curl --fail http://localhost:8000/health | jq -e '.success and .data.status == "ok"'
+          code=$(curl -s -o no_existe.json -w "%{http_code}" http://localhost:8000/no-existe)
+          test "$code" = "404"
+          jq -e '.errors[0].code == "not_found"' no_existe.json
       - if: failure()
         run: docker compose logs
       - if: always()
@@ -374,6 +383,6 @@ jobs:
         run: |
           curl --fail --silent --show-error --retry 20 --retry-delay 6 --retry-all-errors https://api.risteyra.com/health
           curl --fail --silent --show-error https://api.risteyra.com/ | grep -qx "En línea"
-          curl --fail --silent --show-error https://api.risteyra.com/auth/health | jq -e '.status == "ok"'
+          curl --fail --silent --show-error https://api.risteyra.com/auth/health | jq -e '.data.status == "ok"'
       - if: always()
         run: rm -f ~/.ssh/id_ed25519

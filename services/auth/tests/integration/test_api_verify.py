@@ -18,7 +18,7 @@ from .accounts import EMAIL, PASSWORD, register
 def log_in(client, device_id="telefono", email=EMAIL):
     response = accounts.log_in(client, device_id, email)
     assert response.status_code == 201
-    return response.json()
+    return response.json()["data"]
 
 
 def bearer(token):

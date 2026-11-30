@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import (
     AfterValidator,
@@ -42,6 +42,7 @@ from auth_service.domain.errors import (
     WrongCurrentPassword,
 )
 from auth_service.domain.model import MAX_PASSWORD_LENGTH, Session, User
+from service_common.envelope import ApiException, ApiResponse, ok
 
 router = APIRouter(tags=["auth"])
 
@@ -183,14 +184,16 @@ class SessionResponse(BaseModel):
         )
 
 
-class ErrorResponse(BaseModel):
-    detail: str
-
-
-def unauthorized(detail: str) -> HTTPException:
+def unauthorized(code: str, message: str) -> ApiException:
     # Los nombres de cabecera HTTP no distinguen mayúsculas: cambiarlas no cambia nada.
     headers = {"WWW-Authenticate": "Bearer"}  # pragma: no mutate
-    return HTTPException(status.HTTP_401_UNAUTHORIZED, detail, headers=headers)
+    return ApiException(status.HTTP_401_UNAUTHORIZED, code, message, headers=headers)
+
+
+def weak_password(error: WeakPassword, field: str) -> ApiException:
+    return ApiException(
+        status.HTTP_422_UNPROCESSABLE_CONTENT, "weak_password", str(error), field=field
+    )
 
 
 def current_session(
@@ -199,12 +202,14 @@ def current_session(
 ) -> AuthContext:
     """Exige un token de acceso válido cuya sesión siga activa."""
     if credentials is None:
-        raise unauthorized("Falta el token de acceso.")
+        raise unauthorized("missing_token", "Falta el token de acceso.")
     authenticate: Authenticate = request.app.state.authenticate
     try:
         return authenticate.execute(credentials.credentials)
     except InvalidToken as error:
-        raise unauthorized("Token inválido, vencido o de una sesión cerrada.") from error
+        raise unauthorized(
+            "invalid_token", "Token inválido, vencido o de una sesión cerrada."
+        ) from error
 
 
 CurrentSession = Annotated[AuthContext, Depends(current_session)]
@@ -250,96 +255,115 @@ def get_delete_account(request: Request) -> DeleteAccount:
     return request.app.state.delete_account
 
 
-UNAUTHORIZED = {401: {"model": ErrorResponse}}
+# Todas las respuestas de error tienen el formato común, con data en null.
+ERROR = {"model": ApiResponse[None]}
+UNAUTHORIZED = {401: ERROR}
+INVALID = {422: ERROR}
 
 
 @router.post(
     "/register",
     status_code=status.HTTP_201_CREATED,
-    response_model=UserResponse,
-    responses={
-        409: {"model": ErrorResponse},
-        422: {"description": "Correo, contraseña, nombre o apellido inválidos"},
-    },
+    response_model=ApiResponse[UserResponse],
+    responses={409: ERROR, **INVALID},
 )
 def register(
     body: RegisterRequest, register_user: Annotated[RegisterUser, Depends(get_register_user)]
-) -> UserResponse:
+) -> ApiResponse[UserResponse]:
     try:
         user = register_user.execute(body.email, body.password, body.first_name, body.last_name)
     except EmailAlreadyRegistered as error:
-        raise HTTPException(status.HTTP_409_CONFLICT, "El correo ya está registrado.") from error
+        raise ApiException(
+            status.HTTP_409_CONFLICT, "email_taken", "El correo ya está registrado.", field="email"
+        ) from error
     except WeakPassword as error:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
-    return UserResponse.from_user(user)
+        raise weak_password(error, "password") from error
+    return ok(UserResponse.from_user(user), code=status.HTTP_201_CREATED)
 
 
 @router.post(
     "/sessions",
     status_code=status.HTTP_201_CREATED,
-    response_model=TokenResponse,
-    responses={**UNAUTHORIZED, 429: {"model": ErrorResponse}},
+    response_model=ApiResponse[TokenResponse],
+    responses={**UNAUTHORIZED, **INVALID, 429: ERROR},
 )
-def log_in(body: LoginRequest, use_case: Annotated[LogIn, Depends(get_log_in)]) -> TokenResponse:
+def log_in(
+    body: LoginRequest, use_case: Annotated[LogIn, Depends(get_log_in)]
+) -> ApiResponse[TokenResponse]:
     try:
         result = use_case.execute(body.email, body.password, body.device_id, body.device_name)
     except InvalidCredentials as error:
-        raise unauthorized("Correo o contraseña incorrectos.") from error
+        raise unauthorized("invalid_credentials", "Correo o contraseña incorrectos.") from error
     except TooManyAttempts as error:
-        raise HTTPException(
+        raise ApiException(
             status.HTTP_429_TOO_MANY_REQUESTS,
+            "too_many_attempts",
             str(error),
             headers={"Retry-After": str(error.retry_after_seconds)},
         ) from error
-    return TokenResponse.from_result(result)
+    return ok(TokenResponse.from_result(result), code=status.HTTP_201_CREATED)
 
 
-@router.post("/sessions/refresh", response_model=TokenResponse, responses=UNAUTHORIZED)
+@router.post(
+    "/sessions/refresh",
+    response_model=ApiResponse[TokenResponse],
+    responses={**UNAUTHORIZED, **INVALID},
+)
 def refresh(
     body: RefreshRequest, use_case: Annotated[RefreshSession, Depends(get_refresh_session)]
-) -> TokenResponse:
+) -> ApiResponse[TokenResponse]:
     try:
-        return TokenResponse.from_result(use_case.execute(body.refresh_token))
+        return ok(TokenResponse.from_result(use_case.execute(body.refresh_token)))
     except InvalidToken as error:
-        raise unauthorized("Refresh token inválido, vencido o ya usado.") from error
+        raise unauthorized(
+            "invalid_refresh_token", "Refresh token inválido, vencido o ya usado."
+        ) from error
 
 
-@router.get("/sessions", response_model=list[SessionResponse], responses=UNAUTHORIZED)
+@router.get("/sessions", response_model=ApiResponse[list[SessionResponse]], responses=UNAUTHORIZED)
 def list_sessions(
     session: CurrentSession, use_case: Annotated[ListSessions, Depends(get_list_sessions)]
-) -> list[SessionResponse]:
-    return [
-        SessionResponse.from_session(item, session.session_id)
-        for item in use_case.execute(session.user_id)
-    ]
+) -> ApiResponse[list[SessionResponse]]:
+    return ok(
+        [
+            SessionResponse.from_session(item, session.session_id)
+            for item in use_case.execute(session.user_id)
+        ]
+    )
 
 
 # Va antes de /sessions/{session_id}: FastAPI prueba las rutas en orden.
-@router.delete("/sessions/current", status_code=status.HTTP_204_NO_CONTENT, responses=UNAUTHORIZED)
-def log_out(session: CurrentSession, use_case: Annotated[LogOut, Depends(get_log_out)]) -> Response:
+@router.delete("/sessions/current", response_model=ApiResponse[None], responses=UNAUTHORIZED)
+def log_out(
+    session: CurrentSession, use_case: Annotated[LogOut, Depends(get_log_out)]
+) -> ApiResponse[None]:
     use_case.execute(session.session_id)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return ok(None, message="Sesión cerrada.")
 
 
 @router.delete(
     "/sessions/{session_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    responses={**UNAUTHORIZED, 404: {"model": ErrorResponse}},
+    response_model=ApiResponse[None],
+    responses={**UNAUTHORIZED, 404: ERROR, **INVALID},
 )
 def revoke_session(
     session_id: UUID,
     session: CurrentSession,
     use_case: Annotated[RevokeSession, Depends(get_revoke_session)],
-) -> Response:
+) -> ApiResponse[None]:
     try:
         use_case.execute(session.user_id, session_id)
     except SessionNotFound as error:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "La sesión no existe.") from error
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+        raise ApiException(
+            status.HTTP_404_NOT_FOUND, "session_not_found", "La sesión no existe."
+        ) from error
+    return ok(None, message="Dispositivo cerrado.")
 
 
 # Solo para el gateway: lo consulta antes de pasar cada petición a /finance/* y le entrega el
 # usuario a ese servicio en X-User-Id. Desde fuera el gateway responde 404, y no sale en Swagger.
+# Es la única respuesta sin el formato común: forward_auth de Caddy deja pasar con un 2xx sin
+# cuerpo.
 @router.get("/verify", status_code=status.HTTP_204_NO_CONTENT, include_in_schema=False)
 def verify_session(session: CurrentSession) -> Response:
     return Response(
@@ -347,23 +371,25 @@ def verify_session(session: CurrentSession) -> Response:
     )
 
 
-@router.get("/me", response_model=UserResponse, responses=UNAUTHORIZED)
+@router.get("/me", response_model=ApiResponse[UserResponse], responses=UNAUTHORIZED)
 def get_profile(
     session: CurrentSession, use_case: Annotated[GetProfile, Depends(get_get_profile)]
-) -> UserResponse:
+) -> ApiResponse[UserResponse]:
     try:
-        return UserResponse.from_user(use_case.execute(session.user_id))
+        return ok(UserResponse.from_user(use_case.execute(session.user_id)))
     except InvalidToken as error:
-        raise unauthorized("La cuenta ya no existe.") from error
+        raise unauthorized("account_not_found", "La cuenta ya no existe.") from error
 
 
-@router.patch("/me", response_model=UserResponse, responses=UNAUTHORIZED)
+@router.patch(
+    "/me", response_model=ApiResponse[UserResponse], responses={**UNAUTHORIZED, **INVALID}
+)
 def update_profile(
     body: UpdateProfileRequest,
     session: CurrentSession,
     get_use_case: Annotated[GetProfile, Depends(get_get_profile)],
     update_use_case: Annotated[UpdateProfile, Depends(get_update_profile)],
-) -> UserResponse:
+) -> ApiResponse[UserResponse]:
     try:
         # Un cuerpo vacío ({}) no cambia nada: se devuelve el perfil tal como está.
         if body.model_fields_set:
@@ -373,56 +399,59 @@ def update_profile(
         else:
             user = get_use_case.execute(session.user_id)
     except InvalidToken as error:
-        raise unauthorized("La cuenta ya no existe.") from error
-    return UserResponse.from_user(user)
+        raise unauthorized("account_not_found", "La cuenta ya no existe.") from error
+    return ok(UserResponse.from_user(user))
 
 
 @router.delete(
     "/me",
-    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=ApiResponse[None],
     responses={
         **UNAUTHORIZED,
         # 403 y no 401, igual que en /password: un 401 haría que la app cerrara la sesión.
-        403: {"model": ErrorResponse},
+        403: ERROR,
+        **INVALID,
     },
 )
 def delete_account(
     body: DeleteAccountRequest,
     session: CurrentSession,
     use_case: Annotated[DeleteAccount, Depends(get_delete_account)],
-) -> Response:
+) -> ApiResponse[None]:
     # Borrado lógico: la cuenta se conserva en la base, se cierran todas las sesiones y el correo
     # queda libre para un registro nuevo.
     try:
         use_case.execute(session.user_id, body.password)
     except WrongCurrentPassword as error:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "La contraseña no es correcta.") from error
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+        raise ApiException(
+            status.HTTP_403_FORBIDDEN, "wrong_password", "La contraseña no es correcta."
+        ) from error
+    return ok(None, message="Cuenta eliminada.")
 
 
 @router.put(
     "/password",
-    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=ApiResponse[None],
     responses={
         **UNAUTHORIZED,
         # 403 y no 401: la app trata un 401 como «sesión cerrada» y borraría el token.
-        403: {"model": ErrorResponse},
-        422: {"description": "La contraseña nueva no cumple la política"},
+        403: ERROR,
+        **INVALID,
     },
 )
 def change_password(
     body: ChangePasswordRequest,
     session: CurrentSession,
     use_case: Annotated[ChangePassword, Depends(get_change_password)],
-) -> Response:
+) -> ApiResponse[None]:
     try:
         use_case.execute(
             session.user_id, session.session_id, body.current_password, body.new_password
         )
     except WrongCurrentPassword as error:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, "La contraseña actual no es correcta."
+        raise ApiException(
+            status.HTTP_403_FORBIDDEN, "wrong_password", "La contraseña actual no es correcta."
         ) from error
     except WeakPassword as error:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+        raise weak_password(error, "new_password") from error
+    return ok(None, message="Contraseña cambiada.")

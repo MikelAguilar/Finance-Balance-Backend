@@ -25,34 +25,34 @@ def bearer(tokens):
 
 def test_refresh_rotates_refresh_token(client) -> None:
     register(client)
-    first = log_in(client).json()
+    first = log_in(client).json()["data"]
 
     response = client.post("/sessions/refresh", json={"refresh_token": first["refresh_token"]})
 
     assert response.status_code == 200
-    renewed = response.json()
+    renewed = response.json()["data"]
     assert renewed["session_id"] == first["session_id"]
     assert renewed["refresh_token"] != first["refresh_token"]
 
 
 def test_renewed_access_token_belongs_to_the_same_account(client) -> None:
     register(client)
-    first = log_in(client).json()
-    account_id = client.get("/me", headers=bearer(first)).json()["id"]
+    first = log_in(client).json()["data"]
+    account_id = client.get("/me", headers=bearer(first)).json()["data"]["id"]
 
     renewed = client.post("/sessions/refresh", json={"refresh_token": first["refresh_token"]})
 
-    profile = client.get("/me", headers=bearer(renewed.json()))
+    profile = client.get("/me", headers=bearer(renewed.json()["data"]))
     assert profile.status_code == 200
-    assert profile.json()["id"] == account_id
+    assert profile.json()["data"]["id"] == account_id
 
 
 def test_reusing_refresh_token_closes_session(client) -> None:
     register(client)
-    first = log_in(client).json()
+    first = log_in(client).json()["data"]
     renewed = client.post(
         "/sessions/refresh", json={"refresh_token": first["refresh_token"]}
-    ).json()
+    ).json()["data"]
 
     reused = client.post("/sessions/refresh", json={"refresh_token": first["refresh_token"]})
 
@@ -70,6 +70,7 @@ def test_unknown_refresh_token_returns_401(client) -> None:
     response = client.post("/sessions/refresh", json={"refresh_token": "no-existe"})
 
     assert response.status_code == 401
+    assert response.json()["errors"][0]["code"] == "invalid_refresh_token"
     assert response.headers["WWW-Authenticate"] == "Bearer"
 
 
@@ -81,10 +82,10 @@ def test_missing_or_invalid_token_returns_401(client) -> None:
 
 def test_logout_invalidates_that_device_tokens(client) -> None:
     register(client)
-    phone = log_in(client, "pixel-8-abc").json()
-    tablet = log_in(client, "tablet-xyz").json()
+    phone = log_in(client, "pixel-8-abc").json()["data"]
+    tablet = log_in(client, "tablet-xyz").json()["data"]
 
-    assert client.delete("/sessions/current", headers=bearer(phone)).status_code == 204
+    assert client.delete("/sessions/current", headers=bearer(phone)).status_code == 200
 
     assert client.delete("/sessions/current", headers=bearer(phone)).status_code == 401
     refresh = client.post("/sessions/refresh", json={"refresh_token": phone["refresh_token"]})
@@ -100,8 +101,8 @@ def test_logout_invalidates_that_device_tokens(client) -> None:
 
 def test_change_password_logs_out_other_devices(client) -> None:
     register(client)
-    phone = log_in(client, "pixel-8-abc").json()
-    tablet = log_in(client, "tablet-xyz").json()
+    phone = log_in(client, "pixel-8-abc").json()["data"]
+    tablet = log_in(client, "tablet-xyz").json()["data"]
 
     response = client.put(
         "/password",
@@ -109,12 +110,13 @@ def test_change_password_logs_out_other_devices(client) -> None:
         headers=bearer(phone),
     )
 
-    assert response.status_code == 204
+    assert response.status_code == 200
+    assert response.json()["message"] == "Contraseña cambiada."
     assert client.delete("/sessions/current", headers=bearer(tablet)).status_code == 401
     assert log_in(client, "laptop", PASSWORD).status_code == 401
     assert log_in(client, "laptop", NEW_PASSWORD).status_code == 201
     # El dispositivo que cambió la contraseña sigue dentro.
-    assert client.delete("/sessions/current", headers=bearer(phone)).status_code == 204
+    assert client.delete("/sessions/current", headers=bearer(phone)).status_code == 200
 
 
 def closed_at(engine, session_id):
@@ -128,8 +130,8 @@ def test_changing_password_does_not_touch_sessions_closed_before(client, engine)
     # La hora en que se cerró una sesión es historia: cambiar la contraseña cierra las demás
     # sesiones abiertas, pero no vuelve a «cerrar» las que ya estaban cerradas.
     register(client)
-    old = log_in(client, "telefono-viejo").json()
-    phone = log_in(client, "pixel-8-abc").json()
+    old = log_in(client, "telefono-viejo").json()["data"]
+    phone = log_in(client, "pixel-8-abc").json()["data"]
     client.delete("/sessions/current", headers=bearer(old))
     first_close = closed_at(engine, old["session_id"])
 
@@ -144,8 +146,8 @@ def test_changing_password_does_not_touch_sessions_closed_before(client, engine)
 
 def test_deleting_the_account_does_not_touch_sessions_closed_before(client, engine) -> None:
     register(client)
-    old = log_in(client, "telefono-viejo").json()
-    phone = log_in(client, "pixel-8-abc").json()
+    old = log_in(client, "telefono-viejo").json()["data"]
+    phone = log_in(client, "pixel-8-abc").json()["data"]
     client.delete("/sessions/current", headers=bearer(old))
     first_close = closed_at(engine, old["session_id"])
 
@@ -156,7 +158,7 @@ def test_deleting_the_account_does_not_touch_sessions_closed_before(client, engi
 
 def test_wrong_current_password_returns_403_and_keeps_session(client) -> None:
     register(client)
-    phone = log_in(client).json()
+    phone = log_in(client).json()["data"]
 
     response = client.put(
         "/password",
@@ -165,12 +167,13 @@ def test_wrong_current_password_returns_403_and_keeps_session(client) -> None:
     )
 
     assert response.status_code == 403
-    assert client.delete("/sessions/current", headers=bearer(phone)).status_code == 204
+    assert response.json()["errors"][0]["code"] == "wrong_password"
+    assert client.delete("/sessions/current", headers=bearer(phone)).status_code == 200
 
 
 def test_short_new_password_returns_422(client) -> None:
     register(client)
-    phone = log_in(client).json()
+    phone = log_in(client).json()["data"]
 
     response = client.put(
         "/password",
@@ -179,6 +182,8 @@ def test_short_new_password_returns_422(client) -> None:
     )
 
     assert response.status_code == 422
+    (error,) = response.json()["errors"]
+    assert (error["code"], error["field"]) == ("weak_password", "new_password")
 
 
 def test_sixth_failed_attempt_returns_429_with_retry_after(client, engine) -> None:
@@ -192,9 +197,11 @@ def test_sixth_failed_attempt_returns_429_with_retry_after(client, engine) -> No
     retry_after = int(blocked.headers["Retry-After"])
     assert 0 < retry_after <= 15 * 60
     # La app muestra este texto tal cual: dice cuánto esperar.
-    assert blocked.json() == {
-        "detail": f"Demasiados intentos. Intenta de nuevo en {retry_after} s."
-    }
+    message = f"Demasiados intentos. Intenta de nuevo en {retry_after} s."
+    assert blocked.json()["message"] == message
+    assert blocked.json()["errors"] == [
+        {"code": "too_many_attempts", "field": None, "message": message}
+    ]
     with engine.connect() as connection:
         count = connection.execute(text("SELECT count(*) FROM auth.login_attempts")).scalar_one()
     assert count == 5

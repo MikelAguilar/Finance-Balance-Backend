@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from finance_service.domain.errors import InvalidField
+from finance_service.domain.errors import RULE_MESSAGES, InvalidField
 from finance_service.domain.model import parse_card, parse_monthly_income, parse_movement
 
 CASES_FILE = Path(__file__).parents[2] / "contract" / "validation-cases.json"
@@ -38,3 +38,8 @@ def test_every_rule_is_described_and_exercised() -> None:
 def test_case_names_are_unique() -> None:
     names = [case["name"] for case in CONTRACT["cases"]]
     assert len(names) == len(set(names))
+
+
+def test_each_rule_has_the_same_message_as_the_contract() -> None:
+    shared = {rule: RULE_MESSAGES[rule] for rule in CONTRACT["rules"]}
+    assert shared == CONTRACT["rules"]

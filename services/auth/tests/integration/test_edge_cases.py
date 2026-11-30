@@ -84,8 +84,8 @@ def test_email_with_plus_and_dots_is_a_different_account(client) -> None:
 
 
 def test_timestamps_in_responses_carry_a_timezone(client) -> None:
-    created = register(client).json()["created_at"]
-    tokens = log_in(client).json()
+    created = register(client).json()["data"]["created_at"]
+    tokens = log_in(client).json()["data"]
 
     for value in (created, tokens["access_token_expires_at"], tokens["refresh_token_expires_at"]):
         assert datetime.fromisoformat(value).tzinfo is not None
@@ -95,7 +95,7 @@ def test_a_token_stops_working_if_the_user_is_deleted_directly_in_the_database(
     client, engine
 ) -> None:
     register(client)
-    tokens = log_in(client).json()
+    tokens = log_in(client).json()["data"]
     with engine.begin() as connection:
         connection.execute(text("DELETE FROM auth.users"))  # las sesiones se borran en cascada
 
@@ -107,7 +107,7 @@ def test_a_token_stops_working_if_the_user_is_deleted_directly_in_the_database(
 
 def test_a_token_stops_working_if_its_session_is_revoked_directly(client, engine) -> None:
     register(client)
-    tokens = log_in(client).json()
+    tokens = log_in(client).json()["data"]
     with engine.begin() as connection:
         connection.execute(text("UPDATE auth.sessions SET revoked_at = now()"))
 

@@ -9,7 +9,7 @@ def test_health_returns_ok(make_client) -> None:
     response = make_client("development").get("/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert response.json()["data"] == {"status": "ok"}
 
 
 def test_swagger_available_in_development(make_client) -> None:

@@ -10,7 +10,7 @@ from datetime import timedelta, timezone
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Body, Depends, Header, Request, status
 
 from finance_service.application.sync import Result, SyncResult
 from finance_service.domain.download import CardMovement, Page, Stored
@@ -23,6 +23,7 @@ from finance_service.domain.model import (
     Payment,
     kind_name,
 )
+from service_common.envelope import ApiException, ApiResponse, ok
 
 router = APIRouter(tags=["finance"])
 
@@ -33,7 +34,9 @@ def current_user(x_user_id: Annotated[str | None, Header()] = None) -> UUID:
     try:
         return UUID(x_user_id)
     except (TypeError, ValueError):  # TypeError: no vino
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED) from None
+        raise ApiException(
+            status.HTTP_401_UNAUTHORIZED, "unauthorized", "Falta el usuario verificado."
+        ) from None
 
 
 # --- Del dominio al JSON que lee la app ----------------------------------------------------------
@@ -120,16 +123,26 @@ def sync_json(answer: SyncResult) -> dict[str, object]:
     }
 
 
-@router.post("/sync")
+ERROR = {"model": ApiResponse[None]}
+
+
+@router.post(
+    "/sync",
+    response_model=ApiResponse[dict[str, Any]],
+    responses={401: ERROR, 422: ERROR},
+)
 def sync(
     request: Request,
     user_id: Annotated[UUID, Depends(current_user)],
     body: Annotated[Any, Body()],
-) -> dict[str, object]:
+) -> ApiResponse[dict[str, Any]]:
     try:
         answer = request.app.state.sync(user_id, body)
     except InvalidField as error:
-        # Si una parte de la subida no vale, no se guarda nada (la transacción se deshace).
-        detail = {"path": error.path, "field": error.field, "rule": error.rule}
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail) from None
-    return sync_json(answer)
+        # Si una parte de la subida no vale, no se guarda nada (la transacción se deshace). El
+        # code es la regla y el field lleva la ruta: los mismos que usan los casos compartidos
+        # con la app.
+        raise ApiException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, error.rule, error.message, field=error.location
+        ) from None
+    return ok(sync_json(answer))
