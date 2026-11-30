@@ -45,6 +45,13 @@
 		}
 	}
 
+	# La raíz solo avisa que la API está en línea, para comprobarlo abriendo el dominio en el
+	# navegador. No dice qué API es ni qué rutas tiene.
+	handle / {
+		header Content-Type "text/plain; charset=utf-8"
+		respond "En línea" 200
+	}
+
 	# Salud del propio gateway.
 	handle /health {
 		header Content-Type application/json
