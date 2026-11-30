@@ -48,7 +48,7 @@ class ApiException(StarletteHTTPException):
         field: str | None = None,
         headers: Mapping[str, str] | None = None,
     ) -> None:
-        super().__init__(status_code, message, headers=dict(headers) if headers else None)
+        super().__init__(status_code, headers=dict(headers) if headers else None)
         self.code = code
         self.field = field
         self.message = message
@@ -76,8 +76,6 @@ VALIDATION_MESSAGES = {
 }
 # Pydantic antepone esto al mensaje de un ValueError nuestro (que ya está en español).
 VALUE_ERROR_PREFIX = "Value error, "
-# Dónde viene el dato (el cuerpo o la ruta, en nuestros endpoints): no forma parte del nombre.
-LOCATIONS = {"body", "path"}
 
 
 def failure(
@@ -91,9 +89,9 @@ def failure(
 
 
 def field_name(location: tuple[object, ...]) -> str | None:
-    parts = list(location[1:] if location and location[0] in LOCATIONS else location)
+    # FastAPI siempre pone primero de dónde viene el dato (body, path…): no es parte del nombre.
     name = ""
-    for part in parts:
+    for part in location[1:]:
         name += f"[{part}]" if isinstance(part, int) else f".{part}" if name else str(part)
     return name or None
 
@@ -101,7 +99,7 @@ def field_name(location: tuple[object, ...]) -> str | None:
 def validation_item(error: Mapping[str, object]) -> ErrorItem:
     code = str(error["type"])
     message = str(error["msg"])
-    if code == "value_error" and message.startswith(VALUE_ERROR_PREFIX):
+    if code == "value_error":
         message = message.removeprefix(VALUE_ERROR_PREFIX)
     else:
         message = VALIDATION_MESSAGES.get(code, INVALID_VALUE)

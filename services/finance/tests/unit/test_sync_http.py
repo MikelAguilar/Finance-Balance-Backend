@@ -155,6 +155,14 @@ def test_without_a_verified_user_it_is_a_401(client, headers: dict) -> None:
     response = client.post("/sync", json={"cursor": 0}, headers=headers)
 
     assert response.status_code == 401
+    message = "Falta el usuario verificado."
+    assert response.json() == {
+        "success": False,
+        "code": 401,
+        "data": None,
+        "message": message,
+        "errors": [{"code": "unauthorized", "field": None, "message": message}],
+    }
     assert fake.calls == []
 
 
