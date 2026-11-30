@@ -298,6 +298,26 @@ jobs:
           code=$(curl -s -o no_existe.json -w "%{http_code}" http://localhost:8000/no-existe)
           test "$code" = "404"
           jq -e '.errors[0].code == "not_found"' no_existe.json
+      # La cuenta de prueba (tools/sembrar.py) se crea contra el compose real y, la segunda vez, no
+      # toca nada. Aquí con una contraseña que cumple la política; en local se usa 1234.
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.9"
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --locked --all-packages
+      - name: Cuenta de prueba
+        run: |
+          clave="contraseña de prueba de CI"
+          uv run python tools/sembrar.py --clave "$clave" | grep -q "creada con sus datos"
+          uv run python tools/sembrar.py --clave "$clave" | grep -q "no se tocó nada"
+          api=http://localhost:8000
+          access=$(curl --fail -X POST "$api/auth/sessions" -H "Content-Type: application/json" \
+            -d "{\"email\": \"tester@mail.com\", \"password\": \"$clave\", \"device_id\": \"ci\", \"device_name\": \"CI\"}" \
+            | jq -r .data.access_token)
+          curl --fail -X POST "$api/finance/sync" -H "Content-Type: application/json" \
+            -H "Authorization: Bearer $access" -d '{"cursor": 0}' \
+            | jq -e '.data.changes | (.cards | length == 2) and (.movements | length == 4) and (.monthly_income | length == 1)'
       - if: failure()
         run: docker compose logs
       - if: always()

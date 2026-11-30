@@ -1,0 +1,96 @@
+{
+  "description": "Cuenta de prueba para mover la app y los servicios a mano. tools/sembrar.py la crea una sola vez: si la cuenta ya tiene datos, no los toca. Las claves (key) y los change_id son fijos para que repetir el script no duplique nada. Montos en centavos.",
+  "account": {
+    "email": "tester@mail.com",
+    "first_name": "Tester",
+    "last_name": "Prueba"
+  },
+  "changes": {
+    "cards": [
+      {
+        "key": "7e57e000-0000-4000-8000-0000000000a1",
+        "change_id": "7e57e000-0000-4000-8000-0000000000c1",
+        "data": {
+          "name": "Oro",
+          "cut_day": 5,
+          "personal_limit_cents": 1000000,
+          "bank_limit_cents": null,
+          "used_at_creation_cents": 0,
+          "installments_count_against_limit": true
+        }
+      },
+      {
+        "key": "7e57e000-0000-4000-8000-0000000000a2",
+        "change_id": "7e57e000-0000-4000-8000-0000000000c2",
+        "data": {
+          "name": "Azul",
+          "cut_day": 20,
+          "personal_limit_cents": null,
+          "bank_limit_cents": 2500000,
+          "used_at_creation_cents": 350000,
+          "installments_count_against_limit": false
+        }
+      }
+    ],
+    "movements": [
+      {
+        "key": "7e57e000-0000-4000-8000-0000000000b1",
+        "change_id": "7e57e000-0000-4000-8000-0000000000d1",
+        "card": {"key": "7e57e000-0000-4000-8000-0000000000a1"},
+        "data": {
+          "amount_cents": 45050,
+          "occurred_at": "2026-11-25T19:30:00-06:00",
+          "review_status": "confirmed",
+          "owner_cut": "2026-12-05",
+          "kind": "normal"
+        }
+      },
+      {
+        "key": "7e57e000-0000-4000-8000-0000000000b2",
+        "change_id": "7e57e000-0000-4000-8000-0000000000d2",
+        "card": {"key": "7e57e000-0000-4000-8000-0000000000a1"},
+        "data": {
+          "amount_cents": 1200000,
+          "occurred_at": "2026-11-20T12:00:00-06:00",
+          "review_status": "confirmed",
+          "owner_cut": "2026-12-05",
+          "kind": "installment",
+          "months": 12,
+          "monthly_rate": "0"
+        }
+      },
+      {
+        "key": "7e57e000-0000-4000-8000-0000000000b3",
+        "change_id": "7e57e000-0000-4000-8000-0000000000d3",
+        "card": {"key": "7e57e000-0000-4000-8000-0000000000a2"},
+        "data": {
+          "amount_cents": 89900,
+          "occurred_at": "2026-11-27T21:15:00-06:00",
+          "review_status": "pending_review",
+          "owner_cut": "2026-12-20",
+          "kind": "normal"
+        }
+      },
+      {
+        "key": "7e57e000-0000-4000-8000-0000000000b4",
+        "change_id": "7e57e000-0000-4000-8000-0000000000d4",
+        "card": {"key": "7e57e000-0000-4000-8000-0000000000a1"},
+        "data": {
+          "amount_cents": 300000,
+          "occurred_at": "2026-11-28T10:00:00-06:00",
+          "review_status": "confirmed",
+          "owner_cut": "2026-12-05",
+          "kind": "payment",
+          "payment_source": "debit"
+        }
+      }
+    ],
+    "monthly_income": [
+      {
+        "key": "7e57e000-0000-4000-8000-0000000000e1",
+        "change_id": "7e57e000-0000-4000-8000-0000000000f1",
+        "data": {"amount_cents": 2500000}
+      }
+    ]
+  }
+}
