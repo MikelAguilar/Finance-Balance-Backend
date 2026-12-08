@@ -7,11 +7,11 @@ members = ["libs/*", "services/*"]
 [dependency-groups]
 dev = [
     "bandit>=1.9,<2",
-    "httpx>=0.27,<1",
-    "hypothesis>=6.170,<7",
-    "mutmut>=3,<4",
+    "httpx>=0.29.0,<1",
+    "hypothesis>=6.170.28,<7",
+    "mutmut>=3.10.0,<4",
     "pip-audit>=2.10,<3",
-    "pylint>=4,<5",
+    "pylint>=4.1.5,<5",
     "pytest>=9.2.0,<10",
     "pytest-cov>=7.1,<8",
     "pytest-randomly>=5.1,<6",
