@@ -9,7 +9,7 @@ description = "Piezas HTTP comunes a los servicios de Finance Balance: salud y c
 license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi>=0.115,<1",
+    "fastapi>=0.165.2,<1",
     "pydantic>=2.9,<3",
 ]
 

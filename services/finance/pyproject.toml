@@ -9,7 +9,7 @@ description = "Servicio de finanzas de Finance Balance: tarjetas, movimientos, i
 license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi>=0.115,<1",
+    "fastapi>=0.165.2,<1",
     "pydantic-settings>=2.6,<3",
     "sqlalchemy>=2.0,<3",
     "alembic>=1.13,<2",
